@@ -11,9 +11,14 @@ $currentUser ??= null;
 $navigation = [
     ['/', 'Dashboard', 'M2 2h5v7H2zM9 2h5v4H9zM9 8h5v6H9zM2 11h5v3H2z'],
     ['/products', 'Products', 'M2 5h12v9H2zM3 2h10v2H3zM6 7h4v2H6z'],
+    ['/orders', 'Orders', 'M3 1h10v14H3zm2 3v2h6V4zm0 4v2h6V8zm0 4v1h4v-1z'],
+    ['/customers', 'Customers', 'M8 2a3 3 0 1 1 0 6 3 3 0 0 1 0-6zM2 14c0-3 2.7-5 6-5s6 2 6 5z'],
     ['/inventory', 'Inventory', 'M2 2h2v12H2zM12 2h2v12h-2zM5 3h6v4H5zM5 9h6v4H5z'],
     ['/locations', 'Locations', 'M8 1a5 5 0 0 0-5 5c0 4 5 9 5 9s5-5 5-9a5 5 0 0 0-5-5zm0 3a2 2 0 1 1 0 4 2 2 0 0 1 0-4z'],
 ];
+if ($currentUser?->isAdmin()) {
+    $navigation[] = ['/webhooks', 'Webhooks', 'M2 2h12v5H9v2h3l-4 5-4-5h3V7H2z'];
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">

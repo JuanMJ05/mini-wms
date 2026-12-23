@@ -83,7 +83,7 @@ final class InventoryHttpTest extends DatabaseTestCase
     }
 
     /**
-     * Every admin route in config/routes.php. The names in braces are filled in by the test.
+     * The catalogue and stock admin routes. The names in braces are filled in by the test.
      *
      * @return iterable<string, array{string, string, array<string, string>}>
      */

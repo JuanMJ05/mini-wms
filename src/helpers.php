@@ -51,3 +51,10 @@ if (!function_exists('time_tag')) {
             . e($time->format('Y-m-d H:i')) . ' UTC</time>';
     }
 }
+
+if (!function_exists('status_label')) {
+    function status_label(MiniWms\Enum\OrderStatus $status): string
+    {
+        return ucfirst(str_replace('_', ' ', $status->value));
+    }
+}

@@ -423,6 +423,13 @@
             grid-template-columns: repeat(2, minmax(0, 1fr));
         }
     }
+
+    /* A wide table beside a card needs more room than two cards do. */
+    @media (min-width: 64rem) and (max-width: 79.99rem) {
+        .split--late {
+            grid-template-columns: minmax(0, 1fr);
+        }
+    }
 }
 
 /* Components */
@@ -1888,6 +1895,275 @@
         overflow-wrap: anywhere;
     }
 
+    /* Addresses */
+
+    .address {
+        font-style: normal;
+        overflow-wrap: anywhere;
+    }
+
+    /* Filter tabs: links, with the number of records behind each. */
+
+    .tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-1);
+        margin: 0 0 var(--space-4);
+        padding: 0;
+        list-style: none;
+    }
+
+    .tabs a {
+        display: flex;
+        align-items: center;
+        gap: var(--space-2);
+        min-height: var(--control-height);
+        padding-inline: var(--space-3);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        color: var(--text-muted);
+        font-size: var(--text-sm);
+        font-weight: 600;
+        text-decoration: none;
+    }
+
+    .tabs a:hover {
+        background: var(--surface-hover);
+        color: var(--text);
+    }
+
+    .tabs a[aria-current="page"] {
+        border-color: var(--accent);
+        background: var(--accent-soft);
+        color: var(--text);
+    }
+
+    .tabs__count {
+        font-variant-numeric: tabular-nums;
+    }
+
+    /* Orders by state on the dashboard */
+
+    .pipeline {
+        margin-block-end: var(--space-4);
+    }
+
+    .pipeline__states {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+        gap: var(--space-2);
+        margin: var(--space-2) 0 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    .pipeline__state {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: var(--space-2);
+        padding: var(--space-3);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        color: var(--text);
+        text-decoration: none;
+    }
+
+    .pipeline__state:hover {
+        border-color: var(--border-strong);
+        background: var(--surface-hover);
+        color: var(--text);
+    }
+
+    .pipeline__count {
+        font-size: var(--text-xl);
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        line-height: 1;
+    }
+
+    /* Order progress: a track of four steps, with "on hold" as a siding under it. */
+
+    .progress {
+        margin-block-end: var(--space-5);
+    }
+
+    .steps {
+        display: grid;
+        gap: var(--space-3);
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    .step {
+        display: grid;
+        align-content: start;
+        justify-items: start;
+        gap: var(--space-1);
+        padding-inline-start: var(--space-3);
+        border-inline-start: 2px solid var(--border);
+        color: var(--text-muted);
+        font-size: var(--text-sm);
+    }
+
+    .step--done {
+        border-color: var(--accent);
+    }
+
+    .step[aria-current="step"] {
+        color: var(--text);
+    }
+
+    .step__name {
+        font-weight: 600;
+    }
+
+    .step--done .step__name {
+        color: var(--text);
+    }
+
+    .step__when {
+        font-size: var(--text-xs);
+    }
+
+    .progress__side {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-2);
+        margin: var(--space-4) 0 0;
+        padding-block-start: var(--space-3);
+        border-block-start: 1px dashed var(--border);
+        color: var(--text-muted);
+        font-size: var(--text-sm);
+    }
+
+    .progress__side--current {
+        border-color: var(--text);
+        color: var(--text);
+    }
+
+    @media (min-width: 40rem) {
+        .steps {
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: var(--space-2);
+        }
+
+        /* The line runs across the top, so it reads left to right. */
+        .step {
+            padding: var(--space-3) 0 0;
+            border-inline-start: 0;
+            border-block-start: 2px solid var(--border);
+        }
+
+        .step--done {
+            border-block-start-color: var(--accent);
+        }
+    }
+
+    /* Order form lines */
+
+    .fieldset {
+        min-width: 0;
+        margin: 0;
+        padding: 0;
+        border: 0;
+    }
+
+    .fieldset > legend {
+        padding: 0;
+        font-size: var(--text-lg);
+        font-weight: 700;
+    }
+
+    .fieldset.section {
+        margin-block-start: var(--space-6);
+    }
+
+    .fieldset > .field__help {
+        margin-block-end: var(--space-4);
+    }
+
+    .line {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-items: start;
+        column-gap: var(--space-3);
+        padding-block-start: var(--space-3);
+        border-block-start: 1px solid var(--border);
+    }
+
+    .line > .field:first-of-type {
+        grid-column: 1 / -1;
+    }
+
+    @media (min-width: 40rem) {
+        .line {
+            grid-template-columns: minmax(0, 1fr) 7rem 9rem;
+            padding-block-start: 0;
+            border-block-start: 0;
+        }
+
+        .line > .field:first-of-type {
+            grid-column: auto;
+        }
+
+        /* One row of headings is enough; the others stay for screen readers. */
+        .line + .line .field > label {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            overflow: hidden;
+            clip-path: inset(50%);
+            white-space: nowrap;
+        }
+
+        .line .field {
+            margin-block-end: var(--space-3);
+        }
+    }
+
+    .add-line {
+        display: none;
+    }
+
+    .js .add-line {
+        display: inline-flex;
+    }
+
+    /* Allocations of an order line */
+
+    .allocations {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        white-space: nowrap;
+    }
+
+    /* Webhook status */
+
+    .tag:is(.tag--processed, .tag--failed)::before {
+        content: "";
+        width: 0.75rem;
+        height: 0.75rem;
+        background: currentColor;
+        mask: var(--icon) center / contain no-repeat;
+    }
+
+    .tag--processed {
+        --icon: url("../icons/success.svg");
+    }
+
+    .tag--failed {
+        --icon: url("../icons/error.svg");
+        border-color: var(--text);
+    }
+
+    .tag--received {
+        border-style: dashed;
+    }
+
     /* Motion */
 
     @media (prefers-reduced-motion: no-preference) {
@@ -1898,7 +2174,9 @@
         .field input,
         .field select,
         .field textarea,
-        .theme-switch span {
+        .theme-switch span,
+        .tabs a,
+        .pipeline__state {
             transition:
                 background-color 140ms ease,
                 border-color 140ms ease,

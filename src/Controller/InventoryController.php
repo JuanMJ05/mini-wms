@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MiniWms\Controller;
 
+use MiniWms\Core\Logger;
 use MiniWms\Core\Request;
 use MiniWms\Core\Response;
 use MiniWms\Core\Session;
@@ -14,8 +15,10 @@ use MiniWms\Exception\InsufficientStockException;
 use MiniWms\Exception\ValidationException;
 use MiniWms\Service\AuthService;
 use MiniWms\Service\LocationService;
+use MiniWms\Service\OrderService;
 use MiniWms\Service\ProductService;
 use MiniWms\Service\StockService;
+use mysqli_sql_exception;
 
 final class InventoryController
 {
@@ -39,6 +42,8 @@ final class InventoryController
         private readonly AuthService $auth,
         private readonly View $view,
         private readonly Session $session,
+        private readonly OrderService $orders,
+        private readonly Logger $logger,
     ) {
     }
 
@@ -144,7 +149,7 @@ final class InventoryController
                 $quantity,
                 $product->sku,
                 $this->locations->get($locationId)->code,
-            );
+            ) . $this->reserveWaitingOrders();
         });
     }
 
@@ -214,6 +219,27 @@ final class InventoryController
                 $delta,
             );
         });
+    }
+
+    /**
+     * Goods have arrived, so orders on hold get another try. The receipt is already saved: a failure
+     * here must not look like a failed receipt, or it would be entered twice.
+     */
+    private function reserveWaitingOrders(): string
+    {
+        try {
+            $reserved = $this->orders->retryOnHold();
+        } catch (mysqli_sql_exception $e) {
+            $this->logger->error('Retrying orders on hold failed', ['code' => $e->getCode()]);
+
+            return '';
+        }
+
+        return match ($reserved) {
+            0 => '',
+            1 => ' 1 waiting order was reserved.',
+            default => sprintf(' %d waiting orders were reserved.', $reserved),
+        };
     }
 
     /**

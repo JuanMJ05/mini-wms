@@ -107,6 +107,29 @@
         time.textContent = unit === undefined ? 'just now' : relative.format(Math.trunc(seconds / unit[1]), unit[0]);
     });
 
+    // Another row for the order form, copied from the last one and renumbered.
+    document.querySelector('[data-add-line]')?.addEventListener('click', () => {
+        const list = document.querySelector('[data-lines]');
+        const index = list.children.length;
+        const row = list.lastElementChild.cloneNode(true);
+
+        row.querySelector('legend').textContent = `Line ${index + 1}`;
+        row.querySelectorAll('.field__error').forEach((error) => error.remove());
+        row.querySelectorAll('label').forEach((label) => {
+            label.htmlFor = label.htmlFor.replace(/\.\d+\./, `.${index}.`);
+        });
+        row.querySelectorAll('input').forEach((input) => {
+            input.value = '';
+            input.removeAttribute('aria-invalid');
+            input.removeAttribute('aria-describedby');
+            input.id = input.id.replace(/\.\d+\./, `.${index}.`);
+            input.name = input.name.replace(/\[\d+\]/, `[${index}]`);
+        });
+
+        list.append(row);
+        row.querySelector('input').focus();
+    });
+
     // "/" jumps to the search field of the page, unless the key is being typed into a field.
     const search = document.querySelector('main input[type="search"]');
     if (search !== null) {

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use MiniWms\Enum\OrderStatus;
 use MiniWms\Support\Chart\MeterChart;
 
 /**
@@ -16,6 +17,7 @@ use MiniWms\Support\Chart\MeterChart;
  * @var list<MiniWms\Dto\ProductStock> $lowStock
  * @var list<float> $lowStockWidths
  * @var list<MiniWms\Dto\MovementRecord> $recent
+ * @var array<string, int> $orderCounts
  */
 
 ?>
@@ -48,6 +50,23 @@ use MiniWms\Support\Chart\MeterChart;
         <span class="stat__value"><?= e($lowStockCount) ?></span>
     </a>
 </div>
+
+<section class="card pipeline" aria-labelledby="pipeline-title">
+    <div class="section__header">
+        <h2 id="pipeline-title">Orders by state</h2>
+        <a href="/orders">All orders</a>
+    </div>
+    <ul class="pipeline__states">
+        <?php foreach (OrderStatus::cases() as $state) : ?>
+            <li>
+                <a class="pipeline__state" href="/orders?status=<?= e($state->value) ?>">
+                    <span class="status status--<?= e($state->value) ?>"><?= e(status_label($state)) ?></span>
+                    <span class="pipeline__count"><?= e($orderCounts[$state->value]) ?></span>
+                </a>
+            </li>
+        <?php endforeach; ?>
+    </ul>
+</section>
 
 <div class="split">
     <section class="card">

@@ -3,10 +3,14 @@
 declare(strict_types=1);
 
 use MiniWms\Controller\AuthController;
+use MiniWms\Controller\CustomerController;
 use MiniWms\Controller\DashboardController;
 use MiniWms\Controller\InventoryController;
 use MiniWms\Controller\LocationController;
+use MiniWms\Controller\OrderController;
 use MiniWms\Controller\ProductController;
+use MiniWms\Controller\WebhookController;
+use MiniWms\Controller\WebhookEventController;
 use MiniWms\Core\Clock;
 use MiniWms\Core\Config;
 use MiniWms\Core\Container;
@@ -16,16 +20,24 @@ use MiniWms\Core\Logger;
 use MiniWms\Core\Session;
 use MiniWms\Core\SystemClock;
 use MiniWms\Core\View;
+use MiniWms\Repository\CustomerRepository;
 use MiniWms\Repository\LocationRepository;
 use MiniWms\Repository\LoginAttemptRepository;
+use MiniWms\Repository\OrderRepository;
 use MiniWms\Repository\ProductRepository;
 use MiniWms\Repository\StockRepository;
 use MiniWms\Repository\UserRepository;
+use MiniWms\Repository\WebhookEventRepository;
 use MiniWms\Service\AuthService;
+use MiniWms\Service\CustomerService;
 use MiniWms\Service\LocationService;
 use MiniWms\Service\LoginThrottle;
+use MiniWms\Service\OrderService;
 use MiniWms\Service\ProductService;
+use MiniWms\Service\ShopifyHmacVerifier;
+use MiniWms\Service\ShopifyOrderMapper;
 use MiniWms\Service\StockService;
+use MiniWms\Service\WebhookService;
 
 return static function (Config $config): Container {
     $container = new Container();
@@ -62,6 +74,16 @@ return static function (Config $config): Container {
     $container->set(StockRepository::class, static fn (Container $c): StockRepository => new StockRepository(
         $c->get(Database::class),
     ));
+    $container->set(CustomerRepository::class, static fn (Container $c): CustomerRepository => new CustomerRepository(
+        $c->get(Database::class),
+    ));
+    $container->set(OrderRepository::class, static fn (Container $c): OrderRepository => new OrderRepository(
+        $c->get(Database::class),
+    ));
+    $container->set(
+        WebhookEventRepository::class,
+        static fn (Container $c): WebhookEventRepository => new WebhookEventRepository($c->get(Database::class)),
+    );
 
     // Services
     $container->set(LoginThrottle::class, static fn (Container $c): LoginThrottle => new LoginThrottle(
@@ -89,8 +111,40 @@ return static function (Config $config): Container {
         $c->get(LocationRepository::class),
         $c->get(Clock::class),
     ));
+    $container->set(CustomerService::class, static fn (Container $c): CustomerService => new CustomerService(
+        $c->get(CustomerRepository::class),
+        $c->get(OrderRepository::class),
+        $c->get(Clock::class),
+    ));
+    $container->set(OrderService::class, static fn (Container $c): OrderService => new OrderService(
+        $c->get(Database::class),
+        $c->get(OrderRepository::class),
+        $c->get(CustomerRepository::class),
+        $c->get(ProductRepository::class),
+        $c->get(StockService::class),
+        $c->get(Clock::class),
+    ));
+    $container->set(
+        ShopifyHmacVerifier::class,
+        static fn (): ShopifyHmacVerifier => new ShopifyHmacVerifier($config->shopifyWebhookSecret),
+    );
+    $container->set(ShopifyOrderMapper::class, static fn (): ShopifyOrderMapper => new ShopifyOrderMapper());
+    $container->set(WebhookService::class, static fn (Container $c): WebhookService => new WebhookService(
+        $c->get(Database::class),
+        $c->get(WebhookEventRepository::class),
+        $c->get(CustomerRepository::class),
+        $c->get(OrderRepository::class),
+        $c->get(OrderService::class),
+        $c->get(ShopifyHmacVerifier::class),
+        $c->get(ShopifyOrderMapper::class),
+        $c->get(Clock::class),
+        $c->get(Logger::class),
+    ));
 
     // Controllers
+    $container->set(WebhookController::class, static fn (Container $c): WebhookController => new WebhookController(
+        $c->get(WebhookService::class),
+    ));
     $container->set(AuthController::class, static fn (Container $c): AuthController => new AuthController(
         $c->get(AuthService::class),
         $c->get(View::class),
@@ -102,6 +156,27 @@ return static function (Config $config): Container {
             $c->get(ProductService::class),
             $c->get(LocationService::class),
             $c->get(StockService::class),
+            $c->get(OrderService::class),
+        ),
+    );
+    $container->set(CustomerController::class, static fn (Container $c): CustomerController => new CustomerController(
+        $c->get(CustomerService::class),
+        $c->get(View::class),
+        $c->get(Session::class),
+    ));
+    $container->set(OrderController::class, static fn (Container $c): OrderController => new OrderController(
+        $c->get(OrderService::class),
+        $c->get(CustomerService::class),
+        $c->get(AuthService::class),
+        $c->get(View::class),
+        $c->get(Session::class),
+    ));
+    $container->set(
+        WebhookEventController::class,
+        static fn (Container $c): WebhookEventController => new WebhookEventController(
+            $c->get(WebhookService::class),
+            $c->get(View::class),
+            $c->get(Session::class),
         ),
     );
     $container->set(ProductController::class, static fn (Container $c): ProductController => new ProductController(
@@ -125,6 +200,8 @@ return static function (Config $config): Container {
             $c->get(AuthService::class),
             $c->get(View::class),
             $c->get(Session::class),
+            $c->get(OrderService::class),
+            $c->get(Logger::class),
         ),
     );
 

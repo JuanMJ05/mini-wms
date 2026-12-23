@@ -8,6 +8,7 @@ use MiniWms\Core\Response;
 use MiniWms\Core\View;
 use MiniWms\Dto\LocationTotals;
 use MiniWms\Service\LocationService;
+use MiniWms\Service\OrderService;
 use MiniWms\Service\ProductService;
 use MiniWms\Service\StockService;
 use MiniWms\Support\Chart\ActivityChart;
@@ -23,6 +24,7 @@ final class DashboardController
         private readonly ProductService $products,
         private readonly LocationService $locations,
         private readonly StockService $stock,
+        private readonly OrderService $orders,
     ) {
     }
 
@@ -34,6 +36,7 @@ final class DashboardController
 
         return Response::html($this->view->render('dashboard/index', [
             'title' => 'Dashboard',
+            'orderCounts' => $this->orders->countByStatus(),
             'activeProducts' => $this->products->countActive(),
             'activeLocations' => $this->locations->countActive(),
             'unitsOnHand' => array_sum(array_map(static fn (LocationTotals $row): int => $row->units, $totals)),

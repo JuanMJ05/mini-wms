@@ -3,10 +3,14 @@
 declare(strict_types=1);
 
 use MiniWms\Controller\AuthController;
+use MiniWms\Controller\CustomerController;
 use MiniWms\Controller\DashboardController;
 use MiniWms\Controller\InventoryController;
 use MiniWms\Controller\LocationController;
+use MiniWms\Controller\OrderController;
 use MiniWms\Controller\ProductController;
+use MiniWms\Controller\WebhookController;
+use MiniWms\Controller\WebhookEventController;
 use MiniWms\Core\Router;
 use MiniWms\Enum\Access;
 
@@ -14,6 +18,8 @@ return static function (Router $router): void {
     $router->get('/login', [AuthController::class, 'showLogin'], Access::Public);
     $router->post('/login', [AuthController::class, 'login'], Access::Public);
     $router->post('/logout', [AuthController::class, 'logout']);
+
+    $router->post('/webhooks/shopify/orders-create', [WebhookController::class, 'ordersCreate'], Access::Webhook);
 
     $router->get('/', [DashboardController::class, 'index']);
 
@@ -44,4 +50,23 @@ return static function (Router $router): void {
     $router->post('/inventory/transfer', [InventoryController::class, 'transfer']);
     $router->get('/inventory/adjust', [InventoryController::class, 'adjustForm'], Access::Admin);
     $router->post('/inventory/adjust', [InventoryController::class, 'adjust'], Access::Admin);
+
+    $router->get('/customers', [CustomerController::class, 'index']);
+    $router->get('/customers/new', [CustomerController::class, 'newForm']);
+    $router->post('/customers', [CustomerController::class, 'create']);
+    $router->get('/customers/{id:int}', [CustomerController::class, 'show']);
+    $router->get('/customers/{id:int}/edit', [CustomerController::class, 'edit']);
+    $router->post('/customers/{id:int}', [CustomerController::class, 'update']);
+    $router->post('/customers/{id:int}/delete', [CustomerController::class, 'delete'], Access::Admin);
+
+    $router->get('/orders', [OrderController::class, 'index']);
+    $router->get('/orders/new', [OrderController::class, 'newForm']);
+    $router->post('/orders', [OrderController::class, 'create']);
+    $router->post('/orders/retry-on-hold', [OrderController::class, 'retryOnHold']);
+    $router->get('/orders/{id:int}', [OrderController::class, 'show']);
+    $router->post('/orders/{id:int}/reserve', [OrderController::class, 'reserve']);
+    $router->post('/orders/{id:int}/pick', [OrderController::class, 'pick']);
+
+    $router->get('/webhooks', [WebhookEventController::class, 'index'], Access::Admin);
+    $router->post('/webhooks/{id:int}/retry', [WebhookEventController::class, 'retry'], Access::Admin);
 };
