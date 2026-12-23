@@ -6,6 +6,7 @@ use MiniWms\Core\Config;
 use MiniWms\Core\Container;
 use MiniWms\Core\SystemClock;
 use MiniWms\Service\StockService;
+use MiniWms\Support\Csv;
 
 // Prints the products at or below their threshold, as text or with --format=csv.
 
@@ -35,10 +36,10 @@ try {
 }
 
 if ($arguments !== []) {
-    fputcsv(STDOUT, ['sku', 'name', 'available', 'threshold'], escape: '');
+    Csv::writeRow(STDOUT, ['sku', 'name', 'available', 'threshold']);
     foreach ($rows as $row) {
         $product = $row->product;
-        fputcsv(STDOUT, [$product->sku, $product->name, $row->available(), $product->lowStockThreshold], escape: '');
+        Csv::writeRow(STDOUT, [$product->sku, $product->name, $row->available(), $product->lowStockThreshold]);
     }
     exit(0);
 }
