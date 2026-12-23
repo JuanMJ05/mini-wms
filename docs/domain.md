@@ -3,8 +3,8 @@
 The words used in the code, the database and the screens. Each term has one
 meaning, and the same name is used everywhere.
 
-Orders and shipments are described here as designed. They are built in later
-phases; see the status table in the README.
+Shipments are described here as designed. They are built in a later phase;
+see the status table in the README.
 
 ## Glossary
 
@@ -69,7 +69,7 @@ expires first.
 ### Customer
 
 A person or company that buys. A customer has a name, contact details and a
-shipping address.
+shipping address. A customer with orders cannot be deleted.
 
 ### Order
 
@@ -77,7 +77,30 @@ A request from a customer for quantities of products at agreed prices. An
 order has lines (product, quantity, unit price), totals, and a copy of the
 shipping address taken when the order was created, so later changes to the
 customer do not rewrite old orders. An order comes from a user (manual) or
-from Shopify (webhook).
+from Shopify (webhook). Every order has a number such as `SO-000012`.
+
+### Order line
+
+One product on an order, with a quantity and the unit price agreed for it. The
+SKU and name are copied onto the line when the order is created. An order has
+one line per product.
+
+### Reservation
+
+Holding stock for an order so that nothing else can take it. It covers every
+line or none. Reserved units stay in their location until they are picked.
+
+### Allocation
+
+The part of a reservation that says from which location, and how many units,
+an order line will be picked.
+
+### Webhook event
+
+One delivery received from Shopify, stored before it is processed. It is
+`received` (not processed yet), `processed` (with its order) or `failed` (with
+a short reason, and it can be retried). Its payload holds personal data and is
+never shown or logged.
 
 ### Shipment
 
@@ -110,7 +133,7 @@ project the carrier is simulated.
 | on_hold | Reservation was tried and at least one line could not be covered. Nothing is reserved. |
 | reserved | Every line is fully reserved in specific locations. |
 | picked | The reserved stock has left its locations. |
-| shipped | A shipment with a tracking number exists. |
+| shipped | The order has left the warehouse. From the next phase on, a shipment with a tracking number exists. |
 
 Rules:
 
@@ -118,4 +141,9 @@ Rules:
   reserved and the order goes to `on_hold`.
 - An order only moves forward along the arrows above. There is no state for
   cancelled orders.
+- A new order is reserved at once. It stays `new` only if that step could not
+  run, for example after a webhook; it can then be reserved by hand.
+- Orders on hold are retried oldest first, after goods are received or on
+  request. One that is still short stays on hold.
+- Shipping is not on the screens yet. The demo data marks some orders shipped.
 - `shipped` is the final state. A shipped order counts as a sale.

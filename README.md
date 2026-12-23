@@ -18,14 +18,15 @@ release (phase 4).
 | ----- | ----- | ----- |
 | 1 | Docker, migrations, router, container, auth, layout | done |
 | 2 | Products, inventory, stock movements | done |
-| 3 | Customers, orders, Shopify webhook | pending |
+| 3 | Customers, orders, Shopify webhook | done |
 | 4 | Shipments, cron, backups, CI, full README | pending |
 
 ## What works today
 
-- Sign in and out, with two roles. Clerks can view everything, receive stock
-  and move it between locations. Admins can also manage products and
-  locations and adjust stock.
+- Sign in and out, with two roles. Clerks can view the catalogue and stock,
+  receive and move stock, and work with customers and orders. Admins can also
+  manage products and locations, adjust stock, delete customers and look after
+  received webhooks.
 - Products with SKU, barcode, unit price and a low stock threshold.
 - Locations (bins) and the stock of each product in each location.
 - Receiving, transfers between locations and adjustments. Every change is a
@@ -34,9 +35,18 @@ release (phase 4).
 - A warehouse map on the locations page: aisles and racks seen from the
   front, built from the location codes, with the stock of every bin.
 - A dashboard with stock activity for the last 14 days, stock by location,
-  low stock and the latest movements.
+  low stock, orders by state and the latest movements.
 - On each product page, how its stock is split between locations and how it
   changed over the last 30 days.
+- Customers with a shipping address, searched by the start of a name or by
+  email, and their orders.
+- Orders entered by hand or received from Shopify. Stock is reserved when the
+  order is created; if it is short, the order waits on hold and the screen says
+  which products are missing and by how much. Orders on hold are retried after
+  every receipt of goods, or with a button.
+- Picking, which takes the reserved stock out of its locations.
+- A signed `orders/create` webhook from Shopify, and an admin page that lists
+  the deliveries and retries the ones that failed.
 
 The terms used in the code and on the screens are defined in
 [docs/domain.md](docs/domain.md).
@@ -85,13 +95,31 @@ The first start installs the Composer dependencies and applies the database
 migrations. The app is then at <http://localhost:8080>.
 
 The seed script creates two demo users, `admin@example.com` and
-`clerk@example.com`, plus a small demo inventory: 13 locations, 12 products
-and about three weeks of receipts, transfers and adjustments. The history is
+`clerk@example.com`, plus a small demo warehouse: 13 locations, 12 products,
+about three weeks of receipts, transfers and adjustments, 8 customers, 14
+orders in several states and two signed Shopify deliveries, one of which fails
+on purpose. The history is
 replayed through the same services the application uses, with a clock that
 the script moves forward. The quantities and the order of the operations are
 fixed; the dates are counted back from the day the script runs. Their passwords are the `SEED_ADMIN_PASSWORD` and
 `SEED_CLERK_PASSWORD` values in your `.env`. The values in `.env.example` are
 demo values for local use only.
+
+## Sending a signed test webhook
+
+Shopify signs the raw body with the secret of the app. With the demo data
+loaded, this sends an order the same way from a POSIX shell, using the
+`SHOPIFY_WEBHOOK_SECRET` in your `.env`:
+
+```sh
+BODY='{"id":1001,"line_items":[{"sku":"MUG-WHT","quantity":1,"price":"6.50"}],"shipping_address":{"name":"Test Recipient","country_code":"US"}}'
+SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$(grep '^SHOPIFY_WEBHOOK_SECRET=' .env | cut -d= -f2-)" -binary | openssl base64)
+curl -i -X POST http://localhost:8080/webhooks/shopify/orders-create -H 'Content-Type: application/json' -H "X-Shopify-Hmac-Sha256: $SIG" -H "X-Shopify-Webhook-Id: demo-$(date +%s)" -H 'X-Shopify-Topic: orders/create' -H 'X-Shopify-Shop-Domain: demo-shop.example' --data-binary "$BODY"
+```
+
+The answer is `{"status":"accepted"}` and the order appears under Orders. Send
+it again with the same `id` and no second order is made; change the `id` for a
+new one.
 
 ## Checks
 
@@ -179,6 +207,26 @@ migrations again. Keeping one schema change per file makes this rare.
   class, the source location and a short trace. For database errors only the
   error code is logged, because driver messages can quote row values.
 
+- **Reservation is all or nothing.** Every line of an order is reserved in
+  one transaction or none is. The stock rows of all its products are locked in
+  one global order, so two orders that share products cannot deadlock each
+  other by locking them in opposite orders.
+- **On hold instead of failing.** Running short is a normal event in a
+  warehouse, not an error. The order is saved first and reserved second, so a
+  shortage leaves a saved order that is retried when goods arrive.
+- **Two idempotency keys for the webhook.** The webhook id stops the same
+  delivery from being stored twice, and the Shopify order id stops one order
+  from being created twice by different deliveries. Both are unique keys in
+  the database.
+- **A stateless webhook route.** It starts no session and checks no CSRF
+  token. The HMAC signature of the raw body is what authenticates it.
+- **200 once the event is stored.** Processing can fail for reasons Shopify
+  cannot fix, such as an unknown SKU. The event keeps the reason and an admin
+  retries it, instead of the sender repeating the same request.
+- **No query strings in the access log.** Searches are GET requests, so a
+  searched email address would end up there. The Apache log records the path
+  only, and no Referer header.
+
 ## Known limits
 
 - The per-IP login limit uses the address Apache sees. Behind Docker Desktop
@@ -196,6 +244,11 @@ migrations again. Keeping one schema change per file makes this rare.
 - Locations are listed and offered in drop-downs without paging, which suits
   a few hundred bins, not tens of thousands.
 - There is no user management screen. Users come from the seed script.
+- Orders cannot be cancelled.
+- Discounts, shipping costs, tax and currency of Shopify orders are ignored.
+- A Shopify order with a free line item fails to import.
+- The stored webhook payload contains personal data, and no job deletes it
+  after a while.
 - The development setup bind-mounts the project into the `app` container, so
   the container can read the whole `.env` file, not only the variables that
   Compose passes to it.
