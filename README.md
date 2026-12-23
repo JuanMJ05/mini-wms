@@ -76,7 +76,9 @@ Core\App                    access control, CSRF check, security headers
    |
 Core\Router  ->  Controller thin: parse input, call a service, return a Response
                      |
-                  Service   business rules
+                  Service   business rules  <-  bin/*.php (run by cron)
+                     |  \
+                     |   CarrierInterface  ->  FakeCarrier (simulated)
                      |
                 Repository  all SQL, one per aggregate, returns readonly DTOs
                      |
@@ -93,12 +95,13 @@ Requirements: Docker with Compose.
 
 ```sh
 cp .env.example .env
-docker compose up -d
+docker compose up -d --wait
 docker compose exec app php bin/seed.php
 ```
 
 The first start installs the Composer dependencies and applies the database
-migrations. The app is then at <http://localhost:8080>.
+migrations; `--wait` returns once that is done and the app answers. The app is
+then at <http://localhost:8080>.
 
 The seed script creates two demo users, `admin@example.com` and
 `clerk@example.com`. Their passwords are the `SEED_ADMIN_PASSWORD` and
@@ -126,8 +129,10 @@ docker compose exec app php bin/sync-tracking.php
 
 The first two take a lock under `storage/locks/`, so a run that starts while
 the last one is still working leaves at once with exit code 0. A script exits
-with a code other than 0 only when it could not do its work, for example with
-the database down.
+with a code other than 0 when it could not do its work, for example with the
+database down, or when a shipment or an order failed with an unexpected error;
+it then writes one line to stderr. A carrier that is down is not such an error:
+the shipment is tried again later and the exit code stays 0.
 
 On a plain server, install [docker/cron/crontab.example](docker/cron/crontab.example)
 with `crontab -e`. With Docker, an optional service runs these PHP scripts in a
@@ -278,7 +283,6 @@ migrations again. Keeping one schema change per file makes this rare.
 - **No query strings in the access log.** Searches are GET requests, so a
   searched email address would end up there. The Apache log records the path
   only, and no Referer header.
-
 - **The carrier is behind an interface, and simulated.** `ShipmentService` only
   knows `CarrierInterface`. `FakeCarrier` keeps its own records, derives the
   tracking number from the order number and moves a parcel on with the clock,
@@ -315,8 +319,14 @@ migrations again. Keeping one schema change per file makes this rare.
 - There is no user management screen. Users come from the seed script.
 - Orders cannot be cancelled.
 - The only carrier is simulated.
-- Backups stay on the same machine, are not encrypted and nothing alerts when
-  one fails to run. Copying them elsewhere is left to whoever runs the system.
+- The simulated carrier keeps its parcels in the application's own database, so
+  restoring a backup also rolls the "carrier" back, which a real carrier would
+  not do.
+- An order keeps the shipping address it was created with, and orders cannot be
+  edited, so an order created without an address cannot be shipped.
+- Backups stay on the same machine and are not encrypted. The crontab example
+  mails the errors of a run, but nothing alerts when a backup does not run at
+  all. Copying them elsewhere is left to whoever runs the system.
 - One shipment per order: no partial shipments and no returns.
 - No notification e-mails are sent. The low stock report is only printed, and
   mailing it is left to cron.

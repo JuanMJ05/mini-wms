@@ -177,8 +177,8 @@ Rules:
 | out_for_delivery | It is due to arrive that day. |
 | delivered | It has arrived. This is final. |
 
-The status is whatever the carrier last reported; the tracking is read by the
-sync script or by an admin. A sync that fails is tried again after 5 minutes,
+The status is the furthest one the carrier has reported: it never moves
+backwards. The tracking is read by the sync script or by an admin. A sync that fails is tried again after 5 minutes,
 then 10, 20 and so on up to 6 hours. After 10 failures in a row, or at once if
 the carrier does not know the tracking number, the shipment is no longer
 synced automatically and is shown as **needing attention**. That is not a
