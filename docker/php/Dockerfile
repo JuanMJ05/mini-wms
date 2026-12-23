@@ -1,8 +1,8 @@
 FROM php:8.3-apache
 
-# git and unzip are needed by Composer.
+# git and unzip are needed by Composer, mariadb-client by the backup scripts.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git unzip \
+    && apt-get install -y --no-install-recommends git unzip mariadb-client \
     && rm -rf /var/lib/apt/lists/*
 
 RUN docker-php-ext-install mysqli opcache \
