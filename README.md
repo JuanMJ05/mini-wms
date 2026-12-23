@@ -31,8 +31,12 @@ release (phase 4).
 - Receiving, transfers between locations and adjustments. Every change is a
   line in the stock ledger, and the full history can be filtered by product,
   location and type.
-- A dashboard with the number of active products and locations and the
-  products that are low on stock.
+- A warehouse map on the locations page: aisles and racks seen from the
+  front, built from the location codes, with the stock of every bin.
+- A dashboard with stock activity for the last 14 days, stock by location,
+  low stock and the latest movements.
+- On each product page, how its stock is split between locations and how it
+  changed over the last 30 days.
 
 The terms used in the code and on the screens are defined in
 [docs/domain.md](docs/domain.md).
@@ -81,8 +85,11 @@ The first start installs the Composer dependencies and applies the database
 migrations. The app is then at <http://localhost:8080>.
 
 The seed script creates two demo users, `admin@example.com` and
-`clerk@example.com`, plus a small demo inventory: 8 locations, 12 products
-and their opening stock. Their passwords are the `SEED_ADMIN_PASSWORD` and
+`clerk@example.com`, plus a small demo inventory: 13 locations, 12 products
+and about three weeks of receipts, transfers and adjustments. The history is
+replayed through the same services the application uses, with a clock that
+the script moves forward. The quantities and the order of the operations are
+fixed; the dates are counted back from the day the script runs. Their passwords are the `SEED_ADMIN_PASSWORD` and
 `SEED_CLERK_PASSWORD` values in your `.env`. The values in `.env.example` are
 demo values for local use only.
 
@@ -143,6 +150,16 @@ migrations again. Keeping one schema change per file makes this rare.
   retries.
 - **One code, one product.** A SKU cannot equal another product's barcode,
   so a scanned code always names a single product.
+- **Charts without a library.** The charts are inline SVG. Small PHP classes
+  compute the scales and the shapes, the templates only print them, and each
+  chart comes with a table of the same numbers. There is no chart library
+  and no JavaScript involved.
+- **The warehouse map comes from the codes.** A location code with three
+  parts is read as aisle, rack and level. The fill of a bin is relative to
+  the fullest location, because the system stores no capacity.
+- **Movement times come from the application clock.** `StockService` takes
+  the time from an injected `Clock`, which makes the history testable and
+  lets the seed script build a believable one.
 - **Money is integer cents.** Prices are parsed from text to cents without
   going through a float.
 - **Keyset pagination.** Product, stock and movement lists page by the last
