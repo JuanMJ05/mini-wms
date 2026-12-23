@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    # Throwable values for a database that only lives as long as this job.
+    env:
+      APP_ENV: testing
+      APP_KEY: ci-only-app-key-not-a-secret-0000000000
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+      DB_TEST_NAME: mini_wms_test
+      DB_USER: mini_wms
+      DB_PASSWORD: ci-only-db-password
+      SHOPIFY_WEBHOOK_SECRET: ci-only-webhook-secret-not-a-secret-0000
+
+    services:
+      db:
+        image: mariadb:11
+        env:
+          MARIADB_DATABASE: mini_wms_test
+          MARIADB_USER: mini_wms
+          MARIADB_PASSWORD: ci-only-db-password
+          MARIADB_RANDOM_ROOT_PASSWORD: "1"
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: mbstring, mysqli
+          coverage: none
+
+      - name: Find the Composer cache
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v6
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: composer-${{ runner.os }}-${{ hashFiles('composer.lock') }}
+          restore-keys: composer-${{ runner.os }}-
+
+      - run: composer install --no-interaction --prefer-dist
+
+      - name: Syntax check
+        run: composer lint
+
+      - name: PHP_CodeSniffer
+        run: composer cs
+
+      - name: PHPStan
+        run: composer stan
+
+      - name: PHPUnit
+        run: composer test
