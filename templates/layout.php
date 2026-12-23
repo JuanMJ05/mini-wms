@@ -8,6 +8,12 @@ declare(strict_types=1);
  */
 
 $currentUser ??= null;
+$navigation = [
+    ['/', 'Dashboard', 'M2 2h5v7H2zM9 2h5v4H9zM9 8h5v6H9zM2 11h5v3H2z'],
+    ['/products', 'Products', 'M2 5h12v9H2zM3 2h10v2H3zM6 7h4v2H6z'],
+    ['/inventory', 'Inventory', 'M2 2h2v12H2zM12 2h2v12h-2zM5 3h6v4H5zM5 9h6v4H5z'],
+    ['/locations', 'Locations', 'M8 1a5 5 0 0 0-5 5c0 4 5 9 5 9s5-5 5-9a5 5 0 0 0-5-5zm0 3a2 2 0 1 1 0 4 2 2 0 0 1 0-4z'],
+];
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -35,12 +41,17 @@ $currentUser ??= null;
 
         <?php if ($currentUser !== null) : ?>
             <nav class="nav" aria-label="Main">
-                <a class="nav__link" href="/"<?= $currentPath === '/' ? ' aria-current="page"' : '' ?>>
-                    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
-                        <path d="M2 2h5v7H2zM9 2h5v4H9zM9 8h5v6H9zM2 11h5v3H2z"/>
-                    </svg>
-                    Dashboard
-                </a>
+                <?php foreach ($navigation as [$href, $label, $icon]) : ?>
+                    <?php $isCurrent = $href === '/'
+                        ? $currentPath === '/'
+                        : $currentPath === $href || str_starts_with($currentPath, $href . '/'); ?>
+                    <a class="nav__link" href="<?= e($href) ?>"<?= $isCurrent ? ' aria-current="page"' : '' ?>>
+                        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+                            <path d="<?= e($icon) ?>"/>
+                        </svg>
+                        <?= e($label) ?>
+                    </a>
+                <?php endforeach; ?>
             </nav>
 
             <div class="account">

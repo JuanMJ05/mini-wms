@@ -36,6 +36,51 @@
         field.form.addEventListener('submit', () => show(false));
     });
 
+    // Barcode scanners end with Enter. Move on to the next empty field instead of
+    // submitting a half-filled form.
+    document.querySelectorAll('[data-scan]').forEach((input) => {
+        input.addEventListener('keydown', (event) => {
+            if (event.key !== 'Enter') {
+                return;
+            }
+
+            const next = [...input.form.elements].find((field) => field !== input && field.required && !field.value);
+            if (next !== undefined) {
+                event.preventDefault();
+                next.focus();
+            }
+        });
+    });
+
+    document.querySelectorAll('form[data-confirm]').forEach((form) => {
+        form.addEventListener('submit', (event) => {
+            if (!window.confirm(form.dataset.confirm)) {
+                event.preventDefault();
+            }
+        });
+    });
+
+    // A second click must not post the same change twice. Listening on the document runs after
+    // the form's own handlers, so a cancelled confirmation leaves the button alone.
+    document.addEventListener('submit', (event) => {
+        if (event.defaultPrevented || event.target.method !== 'post') {
+            return;
+        }
+
+        event.target.querySelectorAll('button[type="submit"]').forEach((button) => {
+            button.disabled = true;
+            button.dataset.submitting = '';
+        });
+    });
+
+    // The back button can restore the page with the button still disabled.
+    window.addEventListener('pageshow', () => {
+        document.querySelectorAll('[data-submitting]').forEach((button) => {
+            button.disabled = false;
+            delete button.dataset.submitting;
+        });
+    });
+
     document.addEventListener('click', (event) => {
         const button = event.target.closest('[data-dismiss]');
         if (button === null) {

@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 use MiniWms\Controller\AuthController;
 use MiniWms\Controller\DashboardController;
+use MiniWms\Controller\InventoryController;
+use MiniWms\Controller\LocationController;
+use MiniWms\Controller\ProductController;
 use MiniWms\Core\Clock;
 use MiniWms\Core\Config;
 use MiniWms\Core\Container;
@@ -13,10 +16,16 @@ use MiniWms\Core\Logger;
 use MiniWms\Core\Session;
 use MiniWms\Core\SystemClock;
 use MiniWms\Core\View;
+use MiniWms\Repository\LocationRepository;
 use MiniWms\Repository\LoginAttemptRepository;
+use MiniWms\Repository\ProductRepository;
+use MiniWms\Repository\StockRepository;
 use MiniWms\Repository\UserRepository;
 use MiniWms\Service\AuthService;
+use MiniWms\Service\LocationService;
 use MiniWms\Service\LoginThrottle;
+use MiniWms\Service\ProductService;
+use MiniWms\Service\StockService;
 
 return static function (Config $config): Container {
     $container = new Container();
@@ -44,6 +53,15 @@ return static function (Config $config): Container {
         LoginAttemptRepository::class,
         static fn (Container $c): LoginAttemptRepository => new LoginAttemptRepository($c->get(Database::class)),
     );
+    $container->set(ProductRepository::class, static fn (Container $c): ProductRepository => new ProductRepository(
+        $c->get(Database::class),
+    ));
+    $container->set(LocationRepository::class, static fn (Container $c): LocationRepository => new LocationRepository(
+        $c->get(Database::class),
+    ));
+    $container->set(StockRepository::class, static fn (Container $c): StockRepository => new StockRepository(
+        $c->get(Database::class),
+    ));
 
     // Services
     $container->set(LoginThrottle::class, static fn (Container $c): LoginThrottle => new LoginThrottle(
@@ -56,6 +74,20 @@ return static function (Config $config): Container {
         $c->get(LoginThrottle::class),
         $c->get(Session::class),
     ));
+    $container->set(ProductService::class, static fn (Container $c): ProductService => new ProductService(
+        $c->get(ProductRepository::class),
+        $c->get(StockRepository::class),
+    ));
+    $container->set(LocationService::class, static fn (Container $c): LocationService => new LocationService(
+        $c->get(LocationRepository::class),
+        $c->get(StockRepository::class),
+    ));
+    $container->set(StockService::class, static fn (Container $c): StockService => new StockService(
+        $c->get(Database::class),
+        $c->get(StockRepository::class),
+        $c->get(ProductRepository::class),
+        $c->get(LocationRepository::class),
+    ));
 
     // Controllers
     $container->set(AuthController::class, static fn (Container $c): AuthController => new AuthController(
@@ -64,7 +96,35 @@ return static function (Config $config): Container {
     ));
     $container->set(
         DashboardController::class,
-        static fn (Container $c): DashboardController => new DashboardController($c->get(View::class)),
+        static fn (Container $c): DashboardController => new DashboardController(
+            $c->get(View::class),
+            $c->get(ProductService::class),
+            $c->get(LocationService::class),
+            $c->get(StockService::class),
+        ),
+    );
+    $container->set(ProductController::class, static fn (Container $c): ProductController => new ProductController(
+        $c->get(ProductService::class),
+        $c->get(StockService::class),
+        $c->get(View::class),
+        $c->get(Session::class),
+    ));
+    $container->set(LocationController::class, static fn (Container $c): LocationController => new LocationController(
+        $c->get(LocationService::class),
+        $c->get(StockService::class),
+        $c->get(View::class),
+        $c->get(Session::class),
+    ));
+    $container->set(
+        InventoryController::class,
+        static fn (Container $c): InventoryController => new InventoryController(
+            $c->get(StockService::class),
+            $c->get(ProductService::class),
+            $c->get(LocationService::class),
+            $c->get(AuthService::class),
+            $c->get(View::class),
+            $c->get(Session::class),
+        ),
     );
 
     return $container;
