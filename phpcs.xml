@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<ruleset name="mini-wms">
+    <description>PSR-12. Templates are excluded on purpose: PSR-12 does not fit mixed HTML/PHP.</description>
+
+    <file>bin</file>
+    <file>config</file>
+    <file>public</file>
+    <file>src</file>
+    <file>tests</file>
+
+    <arg name="cache" value=".phpcs-cache"/>
+    <arg name="extensions" value="php"/>
+    <arg name="colors"/>
+    <arg value="s"/>
+
+    <rule ref="PSR12"/>
+</ruleset>

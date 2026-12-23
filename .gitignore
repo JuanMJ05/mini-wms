@@ -1,0 +1,12 @@
+/vendor/
+/.env
+/storage/logs/*
+/storage/backups/*
+/storage/locks/*
+!/storage/logs/.gitkeep
+!/storage/backups/.gitkeep
+!/storage/locks/.gitkeep
+/.phpunit.cache/
+/.phpcs-cache
+/.idea/
+/.vscode/
