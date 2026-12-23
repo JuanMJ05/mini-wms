@@ -6,6 +6,7 @@ namespace MiniWms\Service;
 
 use MiniWms\Dto\Location;
 use MiniWms\Dto\LocationInput;
+use MiniWms\Dto\LocationTotals;
 use MiniWms\Exception\NotFoundException;
 use MiniWms\Exception\ValidationException;
 use MiniWms\Repository\LocationRepository;
@@ -33,6 +34,25 @@ final class LocationService
     public function all(): array
     {
         return $this->locations->all();
+    }
+
+    /** @return list<LocationTotals> by code */
+    public function totals(): array
+    {
+        return $this->locations->withTotals();
+    }
+
+    /**
+     * @param list<LocationTotals> $totals
+     * @return list<LocationTotals> only locations that hold stock, largest first
+     */
+    public function largestFirst(array $totals): array
+    {
+        $holding = array_values(array_filter($totals, static fn (LocationTotals $row): bool => $row->units > 0));
+        usort($holding, static fn (LocationTotals $a, LocationTotals $b): int
+            => [$b->units, $a->location->code] <=> [$a->units, $b->location->code]);
+
+        return $holding;
     }
 
     /** @return list<Location> */

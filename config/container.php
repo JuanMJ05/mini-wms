@@ -87,6 +87,7 @@ return static function (Config $config): Container {
         $c->get(StockRepository::class),
         $c->get(ProductRepository::class),
         $c->get(LocationRepository::class),
+        $c->get(Clock::class),
     ));
 
     // Controllers

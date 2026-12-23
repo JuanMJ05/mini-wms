@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MiniWms\Tests\Integration;
 
+use MiniWms\Core\Clock;
 use MiniWms\Core\Database;
 use MiniWms\Dto\LocationInput;
 use MiniWms\Dto\Page;
@@ -15,6 +16,7 @@ use MiniWms\Repository\StockRepository;
 use MiniWms\Service\LocationService;
 use MiniWms\Service\ProductService;
 use MiniWms\Service\StockService;
+use MiniWms\Tests\Support\FixedClock;
 
 abstract class InventoryTestCase extends DatabaseTestCase
 {
@@ -24,10 +26,13 @@ abstract class InventoryTestCase extends DatabaseTestCase
 
     protected StockService $stock;
 
+    protected FixedClock $clock;
+
     protected function setUp(): void
     {
         parent::setUp();
 
+        $this->clock = new FixedClock();
         $this->products = $this->productService($this->db);
         $this->locations = new LocationService(new LocationRepository($this->db), new StockRepository($this->db));
         $this->stock = $this->stockService($this->db);
@@ -38,13 +43,14 @@ abstract class InventoryTestCase extends DatabaseTestCase
         return new ProductService(new ProductRepository($db), new StockRepository($db));
     }
 
-    protected function stockService(Database $db): StockService
+    protected function stockService(Database $db, ?Clock $clock = null): StockService
     {
         return new StockService(
             $db,
             new StockRepository($db),
             new ProductRepository($db),
             new LocationRepository($db),
+            $clock ?? $this->clock,
         );
     }
 

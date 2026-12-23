@@ -22,6 +22,11 @@ final class FixedClock implements Clock
         return $this->now;
     }
 
+    public function set(string $time): void
+    {
+        $this->now = new DateTimeImmutable($time, new DateTimeZone('UTC'));
+    }
+
     /** @param string $modifier Relative format, e.g. "+16 minutes". */
     public function advance(string $modifier): void
     {

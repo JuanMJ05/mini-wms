@@ -5,7 +5,11 @@ declare(strict_types=1);
 namespace MiniWms\Service;
 
 use Closure;
+use DateTimeImmutable;
+use MiniWms\Core\Clock;
 use MiniWms\Core\Database;
+use MiniWms\Dto\DailyActivity;
+use MiniWms\Dto\DailyStock;
 use MiniWms\Dto\Location;
 use MiniWms\Dto\LocationStock;
 use MiniWms\Dto\MovementRecord;
@@ -40,7 +44,70 @@ final class StockService
         private readonly StockRepository $stock,
         private readonly ProductRepository $products,
         private readonly LocationRepository $locations,
+        private readonly Clock $clock,
     ) {
+    }
+
+    /**
+     * Units in and out for each of the last $days days, today included, in UTC.
+     *
+     * @return list<DailyActivity> oldest first
+     */
+    public function dailyActivity(int $days = 14): array
+    {
+        $calendar = $this->lastDays($days);
+        $totals = $this->stock->dailyInOut($calendar[0], $calendar[count($calendar) - 1]->modify('+1 day'));
+
+        return array_map(static function (DateTimeImmutable $day) use ($totals): DailyActivity {
+            [$in, $out] = $totals[$day->format('Y-m-d')] ?? [0, 0];
+
+            return new DailyActivity($day, $in, $out);
+        }, $calendar);
+    }
+
+    /**
+     * Units of a product on hand at the end of each of the last $days days, worked out from the
+     * ledger alone.
+     *
+     * @return list<DailyStock> oldest first
+     */
+    public function onHandHistory(Product $product, int $days = 30): array
+    {
+        $calendar = $this->lastDays($days);
+
+        // One statement, so a receipt committed while it runs cannot be counted only in part.
+        [$onHand, $changes] = $this->stock->onHandChanges(
+            $product->id,
+            $calendar[0],
+            $calendar[count($calendar) - 1]->modify('+1 day'),
+        );
+
+        $series = [];
+        foreach ($calendar as $day) {
+            $onHand += $changes[$day->format('Y-m-d')] ?? 0;
+            $series[] = new DailyStock($day, $onHand);
+        }
+
+        return $series;
+    }
+
+    /** @return list<MovementRecord> newest first */
+    public function recentMovements(int $limit): array
+    {
+        return $this->stock->movements(null, null, null, null, false, max(0, $limit));
+    }
+
+    /** @return non-empty-list<DateTimeImmutable> midnight of each day, oldest first, ending today */
+    private function lastDays(int $days): array
+    {
+        $today = $this->clock->now()->setTime(0, 0);
+        $calendar = [];
+        for ($ago = max(1, $days) - 1; $ago > 0; $ago--) {
+            $calendar[] = $today->modify('-' . $ago . ' days');
+        }
+        $calendar[] = $today;
+
+        return $calendar;
     }
 
     public function receive(
@@ -68,6 +135,7 @@ final class StockService
             $this->assertFits($level->onHand + $quantity, 'quantity');
 
             $this->apply(
+                $this->clock->now(),
                 MovementType::Receive,
                 $level,
                 $quantity,
@@ -108,7 +176,7 @@ final class StockService
             }
             $this->assertFits($level->onHand + $delta, 'delta');
 
-            $this->apply(MovementType::Adjust, $level, $delta, null, $reason, $userId);
+            $this->apply($this->clock->now(), MovementType::Adjust, $level, $delta, null, $reason, $userId);
         });
     }
 
@@ -155,8 +223,10 @@ final class StockService
             $target = $levels[$toLocationId] ?? $this->lockOrCreate($productId, $toLocationId);
             $this->assertFits($target->onHand + $quantity, 'quantity');
 
-            $this->apply(MovementType::Transfer, $source, -$quantity, $toLocationId, null, $userId);
-            $this->apply(MovementType::Transfer, $target, $quantity, $fromLocationId, null, $userId);
+            // Read once: both rows of a transfer carry the same time.
+            $now = $this->clock->now();
+            $this->apply($now, MovementType::Transfer, $source, -$quantity, $toLocationId, null, $userId);
+            $this->apply($now, MovementType::Transfer, $target, $quantity, $fromLocationId, null, $userId);
         });
     }
 
@@ -181,12 +251,16 @@ final class StockService
         return $this->stock->levelsForProduct($productId);
     }
 
-    /** The stock of one product added up over all locations. */
-    public function totalForProduct(Product $product): ProductStock
+    /**
+     * The stock of one product added up over all locations.
+     *
+     * @param list<LocationStock> $levels as returned by levelsForProduct()
+     */
+    public function totalForProduct(Product $product, array $levels): ProductStock
     {
         $onHand = 0;
         $reserved = 0;
-        foreach ($this->stock->levelsForProduct($product->id) as $level) {
+        foreach ($levels as $level) {
             $onHand += $level->onHand;
             $reserved += $level->reserved;
         }
@@ -264,6 +338,7 @@ final class StockService
     }
 
     private function apply(
+        DateTimeImmutable $at,
         MovementType $type,
         StockLevel $level,
         int $onHandDelta,
@@ -280,6 +355,7 @@ final class StockService
             $counterLocationId,
             $reason,
             $userId,
+            $at,
         );
         $this->stock->saveLevel(new StockLevel(
             $level->productId,

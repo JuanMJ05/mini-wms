@@ -71,11 +71,13 @@ final class StockRepository
         ?int $counterLocationId,
         ?string $reason,
         ?int $userId,
+        DateTimeImmutable $createdAt,
     ): void {
         $this->db->execute(
             'INSERT INTO stock_movements
-                (product_id, location_id, type, on_hand_delta, reserved_delta, counter_location_id, reason, user_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                (product_id, location_id, type, on_hand_delta, reserved_delta, counter_location_id, reason, user_id,
+                 created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
             [
                 $productId,
                 $locationId,
@@ -85,8 +87,65 @@ final class StockRepository
                 $counterLocationId,
                 $reason,
                 $userId,
+                $createdAt->format('Y-m-d H:i:s'),
             ],
         );
+    }
+
+    /**
+     * Units added and removed per day. Transfers are left out because their two rows cancel out.
+     *
+     * @return array<string, array{int, int}> by day (Y-m-d), units in and units out; quiet days are absent
+     */
+    public function dailyInOut(DateTimeImmutable $from, DateTimeImmutable $until): array
+    {
+        $rows = $this->db->fetchAll(
+            "SELECT DATE(created_at) AS day,
+                    COALESCE(SUM(CASE WHEN on_hand_delta > 0 THEN on_hand_delta END), 0) AS units_in,
+                    COALESCE(-SUM(CASE WHEN on_hand_delta < 0 THEN on_hand_delta END), 0) AS units_out
+               FROM stock_movements
+              WHERE created_at >= ? AND created_at < ? AND type <> 'transfer'
+              GROUP BY DATE(created_at)",
+            [$from->format('Y-m-d H:i:s'), $until->format('Y-m-d H:i:s')],
+        );
+
+        $days = [];
+        foreach ($rows as $row) {
+            $days[(string) $row['day']] = [(int) $row['units_in'], (int) $row['units_out']];
+        }
+
+        return $days;
+    }
+
+    /**
+     * Changes in the units on hand of a product before $until, with everything before $from added
+     * up into one opening figure.
+     *
+     * @return array{int, array<string, int>} units on hand at $from, then the net change per day
+     *     (Y-m-d); quiet days are absent
+     */
+    public function onHandChanges(int $productId, DateTimeImmutable $from, DateTimeImmutable $until): array
+    {
+        // The opening figure comes back as the row without a day.
+        $rows = $this->db->fetchAll(
+            'SELECT CASE WHEN created_at >= ? THEN DATE(created_at) END AS day, SUM(on_hand_delta) AS net
+               FROM stock_movements
+              WHERE product_id = ? AND created_at < ?
+              GROUP BY day',
+            [$from->format('Y-m-d H:i:s'), $productId, $until->format('Y-m-d H:i:s')],
+        );
+
+        $opening = 0;
+        $days = [];
+        foreach ($rows as $row) {
+            if ($row['day'] === null) {
+                $opening = (int) $row['net'];
+            } else {
+                $days[(string) $row['day']] = (int) $row['net'];
+            }
+        }
+
+        return [$opening, $days];
     }
 
     public function hasMovements(int $productId): bool

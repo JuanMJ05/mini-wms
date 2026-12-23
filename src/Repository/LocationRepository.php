@@ -6,6 +6,7 @@ namespace MiniWms\Repository;
 
 use MiniWms\Core\Database;
 use MiniWms\Dto\Location;
+use MiniWms\Dto\LocationTotals;
 
 final class LocationRepository
 {
@@ -15,6 +16,30 @@ final class LocationRepository
 
     public function __construct(private readonly Database $db)
     {
+    }
+
+    /**
+     * Every location with what it holds, in one query.
+     *
+     * @return list<LocationTotals> by code
+     */
+    public function withTotals(): array
+    {
+        $rows = $this->db->fetchAll(
+            'SELECT ' . self::COLUMNS . ',
+                    COALESCE(SUM(s.on_hand), 0) AS units,
+                    COUNT(CASE WHEN s.on_hand > 0 THEN 1 END) AS products
+               FROM locations l
+               LEFT JOIN stock s ON s.location_id = l.id
+              GROUP BY l.id
+              ORDER BY l.code',
+        );
+
+        return array_map(static fn (array $row): LocationTotals => new LocationTotals(
+            self::hydrate($row),
+            (int) $row['units'],
+            (int) $row['products'],
+        ), $rows);
     }
 
     public function findById(int $id): ?Location
