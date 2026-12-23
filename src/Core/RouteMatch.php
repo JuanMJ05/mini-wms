@@ -8,7 +8,7 @@ namespace MiniWms\Core;
 final readonly class RouteMatch
 {
     /**
-     * @param array<string, string> $params
+     * @param array<string, int|string> $params
      * @param list<string> $allowedMethods
      */
     private function __construct(
@@ -18,7 +18,7 @@ final readonly class RouteMatch
     ) {
     }
 
-    /** @param array<string, string> $params */
+    /** @param array<string, int|string> $params */
     public static function found(Route $route, array $params): self
     {
         return new self($route, $params);

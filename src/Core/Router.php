@@ -6,9 +6,10 @@ namespace MiniWms\Core;
 
 use MiniWms\Enum\Access;
 
+/** Placeholders: "{name}" matches one path segment, "{name:int}" matches digits only. */
 final class Router
 {
-    /** @var list<array{regex: string, route: Route}> */
+    /** @var list<array{regex: string, integers: list<string>, route: Route}> */
     private array $routes = [];
 
     /** @param array{class-string, string} $handler */
@@ -31,12 +32,12 @@ final class Router
         }
         $allowed = [];
 
-        foreach ($this->routes as ['regex' => $regex, 'route' => $route]) {
+        foreach ($this->routes as ['regex' => $regex, 'integers' => $integers, 'route' => $route]) {
             if (preg_match($regex, $path, $matches) !== 1) {
                 continue;
             }
             if ($route->method === $method) {
-                return RouteMatch::found($route, $this->namedGroups($matches));
+                return RouteMatch::found($route, $this->params($matches, $integers));
             }
             $allowed[] = $route->method;
         }
@@ -48,26 +49,36 @@ final class Router
 
     private function add(Route $route): void
     {
-        // preg_quote() escapes the braces, so placeholders are replaced in their escaped form.
-        $regex = (string) preg_replace(
-            '/\\\\\{([a-zA-Z_]\w*)\\\\\}/',
-            '(?<$1>[^/]+)',
+        $integers = [];
+        // preg_quote() escapes the braces and the colon, so placeholders are matched in escaped form.
+        $regex = (string) preg_replace_callback(
+            '/\\\\\{([a-zA-Z_]\w*)(\\\\:int)?\\\\\}/',
+            static function (array $placeholder) use (&$integers): string {
+                if (!isset($placeholder[2])) {
+                    return '(?<' . $placeholder[1] . '>[^/]+)';
+                }
+                $integers[] = $placeholder[1];
+
+                // At most 18 digits, so the value always fits in an int.
+                return '(?<' . $placeholder[1] . '>\d{1,18})';
+            },
             preg_quote($route->pattern, '#'),
         );
 
-        $this->routes[] = ['regex' => '#^' . $regex . '$#D', 'route' => $route];
+        $this->routes[] = ['regex' => '#^' . $regex . '$#D', 'integers' => $integers, 'route' => $route];
     }
 
     /**
      * @param array<array-key, string> $matches
-     * @return array<string, string>
+     * @param list<string> $integers names of the int placeholders
+     * @return array<string, int|string>
      */
-    private function namedGroups(array $matches): array
+    private function params(array $matches, array $integers): array
     {
         $params = [];
         foreach ($matches as $name => $value) {
             if (is_string($name)) {
-                $params[$name] = $value;
+                $params[$name] = in_array($name, $integers, true) ? (int) $value : rawurldecode($value);
             }
         }
 

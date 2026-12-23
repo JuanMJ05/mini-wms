@@ -7,6 +7,7 @@ namespace MiniWms\Core;
 use LogicException;
 use MiniWms\Dto\User;
 use MiniWms\Enum\Access;
+use MiniWms\Exception\NotFoundException;
 use MiniWms\Service\AuthService;
 use mysqli_sql_exception;
 use Throwable;
@@ -63,7 +64,7 @@ final class App
 
         if ($route === null) {
             if ($match->allowedMethods === []) {
-                return $this->errorPage(404, 'Page not found', 'The page you requested does not exist.');
+                return $this->notFound();
             }
 
             return $this->errorPage(405, 'Method not allowed', 'This page does not accept that request method.')
@@ -89,12 +90,21 @@ final class App
         if (!is_callable($action)) {
             throw new LogicException('Route handler is not callable: ' . $route->pattern);
         }
-        $response = $action($request, ...array_values($match->params));
+        try {
+            $response = $action($request, ...array_values($match->params));
+        } catch (NotFoundException) {
+            return $this->notFound();
+        }
         if (!$response instanceof Response) {
             throw new LogicException('Route handler must return a Response: ' . $route->pattern);
         }
 
         return $response;
+    }
+
+    private function notFound(): Response
+    {
+        return $this->errorPage(404, 'Page not found', 'The page you requested does not exist.');
     }
 
     private function errorPage(int $status, string $title, string $message): Response

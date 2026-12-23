@@ -44,6 +44,29 @@ final class RouterTest extends TestCase
     }
 
     #[Test]
+    public function passesIntPlaceholdersAsIntegers(): void
+    {
+        $this->router->get('/products/{id:int}/bins/{code}', [DashboardController::class, 'index']);
+
+        $match = $this->router->match('GET', '/products/007/bins/A%2001');
+
+        self::assertSame(['id' => 7, 'code' => 'A 01'], $match->params);
+    }
+
+    #[Test]
+    public function doesNotMatchAnIntPlaceholderWithAnythingButDigits(): void
+    {
+        $this->router->get('/products/{id:int}', [DashboardController::class, 'index']);
+
+        foreach (['abc', '1a', '-1', '1.5', str_repeat('9', 19)] as $segment) {
+            $match = $this->router->match('GET', '/products/' . $segment);
+
+            self::assertNull($match->route, $segment);
+            self::assertSame([], $match->allowedMethods, $segment);
+        }
+    }
+
+    #[Test]
     public function reportsAnUnknownPathAsNotFound(): void
     {
         $match = $this->router->match('GET', '/items/42/edit');

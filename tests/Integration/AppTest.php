@@ -58,6 +58,8 @@ final class AppTest extends DatabaseTestCase
         $router = new Router();
         $registerRoutes($router);
         $router->get('/fail', [FailingController::class, 'fail'], Access::Public);
+        $router->get('/missing', [FailingController::class, 'missing'], Access::Public);
+        $router->get('/echo/{id:int}/{name}', [FailingController::class, 'echoParameters'], Access::Public);
         $router->get('/admin-only', [DashboardController::class, 'index'], Access::Admin);
 
         $this->app = new App($this->container, $router);
@@ -101,6 +103,24 @@ final class AppTest extends DatabaseTestCase
         $response = $this->send('GET', '/logout');
         self::assertSame(405, $response->status);
         self::assertSame('POST', $response->headers['Allow']);
+    }
+
+    #[Test]
+    public function answersAMissingRecordWithTheNotFoundPage(): void
+    {
+        $response = $this->send('GET', '/missing');
+
+        self::assertSame(404, $response->status);
+        self::assertStringContainsString('Page not found', $response->body);
+        $this->assertSecurityHeaders($response);
+        self::assertFileDoesNotExist($this->logFile);
+    }
+
+    #[Test]
+    public function passesRouteParametersToTheController(): void
+    {
+        self::assertSame('{"id":42,"name":"a b"}', $this->send('GET', '/echo/42/a%20b')->body);
+        self::assertSame(404, $this->send('GET', '/echo/abc/x')->status);
     }
 
     #[Test]
