@@ -85,6 +85,57 @@ abstract class OrderTestCase extends InventoryTestCase
         return $this->orders->get($orderId)->order->status;
     }
 
+    /**
+     * Starts one worker per command, lets them all go at once and returns what each reports. With
+     * $gate, its rows stay locked until the workers have had time to queue up behind them.
+     *
+     * @param list<list<int|string>> $commands action and arguments, see order_worker.php
+     * @return list<array{done: int, short: int, refused: int, errors: list<string>}>
+     */
+    protected function runTogether(array $commands, ?string $gate = null): array
+    {
+        $holder = $gate === null ? null : $this->holding($gate);
+        $workers = [];
+        foreach ($commands as $command) {
+            $process = proc_open(
+                [PHP_BINARY, dirname(__DIR__) . '/Support/order_worker.php', ...array_map('strval', $command)],
+                [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+                $pipes,
+            );
+            self::assertIsResource($process);
+            $workers[] = [$process, $pipes];
+        }
+        foreach ($workers as [, $pipes]) {
+            self::assertSame("ready\n", fgets($pipes[1]));
+        }
+        foreach ($workers as [, $pipes]) {
+            fwrite($pipes[0], "go\n");
+            fclose($pipes[0]);
+        }
+        if ($holder !== null) {
+            usleep(500000);
+            $holder->connection()->rollback();
+        }
+
+        $results = [];
+        foreach ($workers as [$process, $pipes]) {
+            $output = (string) stream_get_contents($pipes[1]);
+            $problems = (string) stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            self::assertSame(0, proc_close($process), $output . $problems);
+            self::assertSame('', $problems);
+
+            $result = json_decode($output, true);
+            self::assertIsArray($result, $output);
+            self::assertSame([], $result['errors']);
+            /** @var array{done: int, short: int, refused: int, errors: list<string>} $result */
+            $results[] = $result;
+        }
+
+        return $results;
+    }
+
     /** Every balance equals the sum of its movements, and every reservation is backed by allocations. */
     protected function assertLedgerHolds(): void
     {

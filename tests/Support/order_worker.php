@@ -9,15 +9,17 @@ use MiniWms\Enum\OrderStatus;
 use MiniWms\Exception\InsufficientStockException;
 use MiniWms\Exception\ValidationException;
 use MiniWms\Service\OrderService;
+use MiniWms\Service\ShipmentService;
 use MiniWms\Service\ShopifyHmacVerifier;
 use MiniWms\Service\StockService;
 use MiniWms\Service\WebhookService;
 
-// Started by ReservationConcurrencyTest as "action arguments":
+// Started by the order and shipment concurrency tests as "action arguments":
 //   reserve orderId...        pick orderId...
 //   pick-all orderId...       keeps trying until every order is picked
 //   transfer productId fromId toId times
 //   deliver webhookId base64Body
+//   ship orderId...
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
@@ -77,6 +79,15 @@ if ($action === 'reserve') {
                 unset($pending[$index]);
             }
         }
+    }
+} elseif ($action === 'ship') {
+    $shipments = $container->get(ShipmentService::class);
+    foreach (array_map('intval', $arguments) as $id) {
+        $attempt(static function () use ($shipments, $id): string {
+            $shipments->ship($id, null);
+
+            return 'done';
+        });
     }
 } elseif ($action === 'transfer') {
     [$productId, $fromId, $toId, $times] = array_map('intval', $arguments);

@@ -301,11 +301,11 @@ final class OrderService
     }
 
     /** No stock change: it left the warehouse when the order was picked. */
-    public function markShipped(int $id): void
+    public function markShipped(int $id, ?DateTimeImmutable $at = null): void
     {
-        $this->db->retryOnDeadlock(fn () => $this->db->transaction(function () use ($id): void {
+        $this->db->retryOnDeadlock(fn () => $this->db->transaction(function () use ($id, $at): void {
             $this->lockFor($id, OrderStatus::Shipped, 'Only picked orders can be shipped.');
-            $this->orders->setStatus($id, OrderStatus::Shipped, $this->clock->now());
+            $this->orders->setStatus($id, OrderStatus::Shipped, $at ?? $this->clock->now());
         }));
     }
 
