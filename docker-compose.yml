@@ -2,11 +2,12 @@ services:
   app:
     build:
       context: ./docker/php
+    image: mini-wms-app
     ports:
       - "127.0.0.1:8080:80"
     volumes:
       - .:/var/www/html
-    environment:
+    environment: &app-environment
       - APP_ENV=${APP_ENV}
       - APP_KEY=${APP_KEY}
       - DB_HOST=${DB_HOST}
@@ -20,6 +21,21 @@ services:
       - SEED_ADMIN_PASSWORD=${SEED_ADMIN_PASSWORD}
       - SEED_CLERK_PASSWORD=${SEED_CLERK_PASSWORD}
     depends_on:
+      db:
+        condition: service_healthy
+
+  # Optional cron stand-in: docker compose --profile scheduler up -d
+  scheduler:
+    image: mini-wms-app
+    pull_policy: never
+    profiles: ["scheduler"]
+    entrypoint: ["sh", "docker/php/scheduler.sh"]
+    volumes:
+      - .:/var/www/html
+    environment: *app-environment
+    depends_on:
+      app:
+        condition: service_started
       db:
         condition: service_healthy
 

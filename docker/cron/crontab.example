@@ -1,0 +1,20 @@
+# Scheduled jobs of mini-wms on a plain server. Install with "crontab -e" as the user that owns the
+# files, and change APP to the directory of the project. Cron mails whatever a job prints to MAILTO.
+# Each job takes a lock under storage/locks, so a slow run is never doubled.
+#
+# With Docker the PHP jobs can run without cron: docker compose --profile scheduler up -d
+# The scheduler does not take backups; see docs/backup.md for that line.
+MAILTO=warehouse@example.com
+APP=/var/www/mini-wms
+
+# Read the tracking of the shipments that are due. The summary line is dropped; errors are mailed.
+*/10 * * * *   cd "$APP" && php bin/sync-tracking.php > /dev/null
+
+# Reserve stock for the orders on hold.
+*/15 * * * *   cd "$APP" && php bin/retry-on-hold.php > /dev/null
+
+# Low stock report, every morning. Redirect it to a file to keep it instead of mailing it.
+0 7 * * *      cd "$APP" && php bin/low-stock-report.php
+
+# Back up the database, every night. Needs the mariadb-client package. Errors are mailed.
+15 2 * * *     cd "$APP" && bash bin/backup.sh > /dev/null
