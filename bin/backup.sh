@@ -31,7 +31,12 @@ acquire_lock
 
 dir="$ROOT/storage/backups"
 mkdir -p "$dir"
-name="mini_wms-$(date -u +%Y%m%d-%H%M%S).sql.gz"
+# A run that was killed leaves its partial dump behind. Only the holder of the lock writes one.
+rm -f -- "$dir"/.partial-*
+
+# Each database has its own files, so one never rotates the backups of another away.
+prefix=${DB_NAME//[^A-Za-z0-9_]/_}
+name="$prefix-$(date -u +%Y%m%d-%H%M%S).sql.gz"
 tmp=$(mktemp "$dir/.partial-XXXXXX")
 
 # --single-transaction gives one consistent snapshot of the InnoDB tables
@@ -53,7 +58,7 @@ tmp=''
 shopt -s nullglob
 date_glob='[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'
 time_glob='[0-9][0-9][0-9][0-9][0-9][0-9]'
-backups=("$dir"/mini_wms-$date_glob-$time_glob.sql.gz)
+backups=("$dir/$prefix"-$date_glob-$time_glob.sql.gz)
 for ((i = 0; i < ${#backups[@]} - keep; i++)); do
     rm -f -- "${backups[i]}"
 done

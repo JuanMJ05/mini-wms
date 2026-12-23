@@ -37,7 +37,9 @@ fi
 
 client=$(command -v mariadb || command -v mysql) || fail 'the mariadb client is not installed'
 
-# Both checks run before anything in the target is touched.
+# All checks run before anything in the target is touched.
+"$client" "${DB_ARGS[@]}" --batch -e 'SELECT 1' "$target" > /dev/null \
+    || fail "cannot open database $target: check that it exists, that the server is up and that DB_USER may use it"
 gzip -t -- "$file" || fail "damaged archive: $file"
 dump_is_complete "$file" || fail "not a complete dump: $file"
 

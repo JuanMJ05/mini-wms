@@ -18,8 +18,10 @@ webhook payloads). Treat the files accordingly.
 
 ## Where backups go
 
-`storage/backups/mini_wms-YYYYMMDD-HHMMSS.sql.gz`, with the time in UTC. The
-directory is outside the web root and ignored by Git.
+`storage/backups/DATABASE-YYYYMMDD-HHMMSS.sql.gz`, with the time in UTC, for
+example `mini_wms-20261223-210551.sql.gz`. `DATABASE` is `DB_NAME`, with every
+character other than letters, digits and `_` replaced by `_`. The directory is
+outside the web root and ignored by Git.
 
 The scripts create files that only their owner can read. With Docker they run as
 root in the `app` container, so on a Linux host you need `sudo` to read or copy
@@ -56,9 +58,11 @@ not apply migrations while it runs. Only one backup or restore runs at a time.
 
 ## Retention
 
-The newest 14 backups are kept. Set `BACKUP_KEEP` in `.env` to keep another
-number. Older files named like the ones above are deleted after a new backup has
-succeeded; other files in the directory are left alone. With one backup a day,
+The newest 14 backups of each database are kept. Set `BACKUP_KEEP` in `.env` to
+keep another number. Older files of the same database, named like the one above,
+are deleted after a new backup has succeeded. A run also removes the partial
+files (`.partial-*`) that a killed run left behind. Other files in the directory
+are left alone. With one backup a day,
 14 means two weeks. To keep a particular backup for longer, rename it or move
 it elsewhere.
 
