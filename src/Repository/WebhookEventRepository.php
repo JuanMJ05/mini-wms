@@ -51,6 +51,13 @@ final class WebhookEventRepository
         return $row === null ? null : $this->hydrate($row);
     }
 
+    public function findByWebhookId(string $webhookId): ?WebhookEvent
+    {
+        $row = $this->db->fetchOne(self::SELECT . " WHERE source = 'shopify' AND webhook_id = ?", [$webhookId]);
+
+        return $row === null ? null : $this->hydrate($row);
+    }
+
     /**
      * The event stays locked until the transaction ends.
      *

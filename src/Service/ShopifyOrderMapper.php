@@ -11,7 +11,8 @@ use MiniWms\Exception\ValidationException;
 
 /**
  * Reads the parts of an "orders/create" payload that are stored. Text from outside is cut to the
- * column sizes instead of being refused: the order matters more than a long address line.
+ * column sizes instead of being refused: the order matters more than a long address line. A SKU
+ * identifies a product, so it is never cut.
  */
 final class ShopifyOrderMapper
 {
@@ -32,9 +33,13 @@ final class ShopifyOrderMapper
         $lines = [];
         foreach ($items as $item) {
             $item = is_array($item) ? $item : [];
-            $sku = $this->text($item, 'sku', 64);
+            // Read whole: a SKU cut to the column size could name another product.
+            $sku = $this->text($item, 'sku', PHP_INT_MAX);
             if ($sku === '') {
                 throw new ValidationException(['lines' => 'A line item has no SKU.']);
+            }
+            if (mb_strlen($sku) > 64) {
+                throw new ValidationException(['lines' => 'A line item has a SKU longer than 64 characters.']);
             }
             $quantity = $item['quantity'] ?? null;
             $price = $this->text($item, 'price', 32);

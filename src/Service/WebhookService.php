@@ -76,6 +76,8 @@ final class WebhookService
             );
         } catch (mysqli_sql_exception $e) {
             if ($e->getCode() === self::ERROR_DUPLICATE_KEY) {
+                $this->processIfNeverProcessed($webhookId);
+
                 return WebhookOutcome::Duplicate;
             }
 
@@ -121,6 +123,18 @@ final class WebhookService
     private function get(int $eventId): WebhookEvent
     {
         return $this->events->findById($eventId) ?? throw new NotFoundException('Event not found.');
+    }
+
+    /**
+     * The request that stored the event may have died before processing it. Processing locks the
+     * event, so this is safe while that request is still at work.
+     */
+    private function processIfNeverProcessed(string $webhookId): void
+    {
+        $event = $this->events->findByWebhookId($webhookId);
+        if ($event?->status === WebhookStatus::Received) {
+            $this->process($event->id);
+        }
     }
 
     private function process(int $eventId): void

@@ -72,6 +72,11 @@ final class ShopifyOrderMapperTest extends TestCase
             'no id' => [['line_items' => [$line]], 'order'],
             'no lines' => [['id' => 1, 'line_items' => []], 'lines'],
             'no sku' => [['id' => 1, 'line_items' => [['sku' => null] + $line]], 'lines'],
+            'sku too long' => [['id' => 1, 'line_items' => [['sku' => str_repeat('A', 65)] + $line]], 'lines'],
+            'sku too long after a space' => [
+                ['id' => 1, 'line_items' => [['sku' => str_repeat('A', 64) . ' B'] + $line]],
+                'lines',
+            ],
             'no price' => [['id' => 1, 'line_items' => [['price' => null] + $line]], 'lines'],
         ];
     }

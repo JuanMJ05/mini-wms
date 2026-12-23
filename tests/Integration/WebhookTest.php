@@ -20,6 +20,7 @@ use MiniWms\Enum\OrderSource;
 use MiniWms\Enum\OrderStatus;
 use MiniWms\Enum\WebhookStatus;
 use MiniWms\Exception\ValidationException;
+use MiniWms\Repository\WebhookEventRepository;
 use MiniWms\Service\CustomerService;
 use MiniWms\Service\LocationService;
 use MiniWms\Service\OrderService;
@@ -237,6 +238,79 @@ final class WebhookTest extends DatabaseTestCase
             self::assertSame(WebhookStatus::Failed, $event->status);
             self::assertSame('The payload is not valid JSON.', $event->error);
         }
+    }
+
+    #[Test]
+    public function processesARedeliveredEventThatWasStoredButNeverProcessed(): void
+    {
+        $this->stockUp(['MUG-1' => 10, 'PEN-1' => 10]);
+        $body = $this->fixture('shopify_order_create');
+        $this->storeWithoutProcessing($body, 'delivery-1');
+
+        $response = $this->deliver($body, 'delivery-1');
+
+        self::assertSame('{"status":"duplicate"}', $response->body);
+        self::assertSame([1, 1, 1], $this->counts());
+        $event = $this->container->get(WebhookService::class)->events(null, null)->items[0];
+        self::assertSame(WebhookStatus::Processed, $event->status);
+    }
+
+    #[Test]
+    public function waitsForWhoeverIsProcessingTheSameEvent(): void
+    {
+        $this->stockUp(['MUG-1' => 10, 'PEN-1' => 10]);
+        $id = $this->storeWithoutProcessing($this->fixture('shopify_order_create'), 'delivery-1');
+        // Stands for another request that is about to finish with this event.
+        $holder = $this->holding("UPDATE webhook_events SET status = 'processed' WHERE id = " . $id);
+        $this->commitLater($holder);
+
+        $this->container->get(WebhookService::class)->retry($id);
+        $holder->connection()->reap_async_query();
+
+        self::assertSame([1, 0, 0], $this->counts());
+    }
+
+    #[Test]
+    public function acceptsTheDeliveryWhenTheReservationFails(): void
+    {
+        $this->stockUp(['MUG-1' => 10, 'PEN-1' => 10]);
+        $holder = $this->holding('SELECT * FROM stock FOR UPDATE');
+        $body = $this->fixture('shopify_order_create');
+
+        $response = $this->withoutLockWait(fn (): Response => $this->deliver($body, 'delivery-1'));
+        $holder->connection()->rollback();
+
+        self::assertSame('{"status":"accepted"}', $response->body);
+        $event = $this->container->get(WebhookService::class)->events(null, null)->items[0];
+        self::assertSame(WebhookStatus::Processed, $event->status);
+        self::assertSame(1, $this->container->get(OrderService::class)->countByStatus()['new']);
+        self::assertStringContainsString('Reservation after webhook failed', (string) file_get_contents(
+            $this->logFile
+        ));
+    }
+
+    #[Test]
+    public function treatsDeliveryIdsThatDifferInCaseAsDifferent(): void
+    {
+        $this->stockUp(['MUG-1' => 10, 'PEN-1' => 10]);
+        $body = $this->fixture('shopify_order_create');
+
+        $this->deliver($body, 'AbC');
+        $response = $this->deliver($body, 'abc');
+
+        self::assertSame('{"status":"accepted"}', $response->body);
+        self::assertSame([2, 1, 1], $this->counts());
+    }
+
+    private function storeWithoutProcessing(string $body, string $webhookId): int
+    {
+        return (new WebhookEventRepository($this->db))->add(
+            'orders/create',
+            $webhookId,
+            'demo-shop.myshopify.com',
+            $body,
+            (new FixedClock())->now(),
+        );
     }
 
     /** @param array<string, int> $units by SKU */
