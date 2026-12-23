@@ -3,9 +3,6 @@
 The words used in the code, the database and the screens. Each term has one
 meaning, and the same name is used everywhere.
 
-Shipments are described here as designed. They are built in a later phase;
-see the status table in the README.
-
 ## Glossary
 
 ### Product
@@ -106,9 +103,23 @@ never shown or logged.
 
 ### Shipment
 
-The handover of a picked order to a carrier. A shipment has a carrier, a
-tracking number and a status that the carrier updates over time. In this
-project the carrier is simulated.
+The handover of a picked order to a carrier. An order has at most one
+shipment, with all of its units. A shipment has a carrier, a tracking number,
+a status, and the times it was created, last synced and delivered.
+
+### Tracking event
+
+One line of a parcel's history as the carrier reports it: a status, a short
+description and the time it happened. Each is stored once, however often the
+tracking is read.
+
+### Carrier
+
+The company that transports the parcel. The application talks to it through
+one interface with two operations: create a shipment, with the order number as
+the reference so that asking twice gives the same parcel, and read the
+tracking. The only carrier in this project is simulated: nothing is sent, and
+a parcel moves on as time passes.
 
 ## Order state machine
 
@@ -135,7 +146,7 @@ project the carrier is simulated.
 | on_hold | Reservation was tried and at least one line could not be covered. Nothing is reserved. |
 | reserved | Every line is fully reserved in specific locations. |
 | picked | The reserved stock has left its locations. |
-| shipped | The order has left the warehouse. From the next phase on, a shipment with a tracking number exists. |
+| shipped | The order has left the warehouse and has a shipment with a tracking number. |
 
 Rules:
 
@@ -148,5 +159,28 @@ Rules:
 - Orders on hold are retried oldest first, after goods are received or on
   request. Every one gets a try. One that is still short stays on hold, so a
   smaller, newer order can be reserved before it.
-- Shipping is not on the screens yet. The demo data marks some orders shipped.
+- An order becomes `shipped` when its shipment is saved, in the same database
+  transaction. The carrier is asked first; if it cannot answer, or the save
+  fails, the order stays `picked` and can be shipped again.
 - `shipped` is the final state. A shipped order counts as a sale.
+
+## Shipment status
+
+```
+ label_created --> in_transit --> out_for_delivery --> delivered
+```
+
+| Status | Meaning |
+| ------ | ------- |
+| label_created | The carrier has given a tracking number. |
+| in_transit | The parcel is on its way. |
+| out_for_delivery | It is due to arrive that day. |
+| delivered | It has arrived. This is final. |
+
+The status is whatever the carrier last reported; the tracking is read by the
+sync script or by an admin. A sync that fails is tried again after 5 minutes,
+then 10, 20 and so on up to 6 hours. After 10 failures in a row, or at once if
+the carrier does not know the tracking number, the shipment is no longer
+synced automatically and is shown as **needing attention**. That is not a
+status: the last reported status stays, and a successful sync by hand puts the
+shipment back on the schedule.

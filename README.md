@@ -11,15 +11,15 @@ webhook, and shipments through a carrier interface.
 
 ## Status
 
-The project is built in phases. This README is completed with the first
-release (phase 4).
+The project was built in phases. All four are done, which makes this the first
+release.
 
 | Phase | Scope | State |
 | ----- | ----- | ----- |
 | 1 | Docker, migrations, router, container, auth, layout | done |
 | 2 | Products, inventory, stock movements | done |
 | 3 | Customers, orders, Shopify webhook | done |
-| 4 | Shipments, cron, backups, CI, full README | pending |
+| 4 | Shipments, cron, backups, CI, full README | done |
 
 ## What works today
 
@@ -45,6 +45,11 @@ release (phase 4).
   which products are missing and by how much. Orders on hold are retried after
   every receipt of goods, or with a button.
 - Picking, which takes the reserved stock out of its locations.
+- Shipping a picked order through the simulated carrier, with a tracking number,
+  a tracking history on the order page, a list of shipments and the pending ones
+  on the dashboard. Admins can read the tracking again at once.
+- Scripts for cron: tracking sync, retry of orders on hold and a low stock
+  report.
 - A signed `orders/create` webhook from Shopify, and an admin page that lists
   the deliveries and retries the ones that failed.
 
@@ -100,11 +105,52 @@ The seed script creates two demo users, `admin@example.com` and
 `SEED_CLERK_PASSWORD` values in your `.env`; the values in `.env.example` are
 demo values for local use only. The script also creates a small demo
 warehouse: 13 locations, 12 products, about three weeks of receipts, transfers
-and adjustments, 8 customers, 14 orders in several states and two signed
-Shopify deliveries, one of which fails on purpose. The history is replayed
+and adjustments, 8 customers, 14 orders in several states, 7 shipments (some
+delivered, the latest still on their way) and two signed Shopify deliveries,
+one of which fails on purpose. The history is replayed
 through the same services the application uses, with a clock that the script
 moves forward. The quantities and the order of the operations are fixed; the
 dates are counted back from the day the script runs.
+
+## Scheduled scripts
+
+| Script | What it does | Suggested schedule |
+| ------ | ------------ | ------------------ |
+| `bin/sync-tracking.php` | Reads the tracking of the shipments that are due and prints the counts. | every 10 minutes |
+| `bin/retry-on-hold.php` | Reserves stock for the orders on hold and prints how many. | every 15 minutes |
+| `bin/low-stock-report.php` | Prints the products at or below their threshold; `--format=csv` for CSV. | every morning |
+
+```sh
+docker compose exec app php bin/sync-tracking.php
+```
+
+The first two take a lock under `storage/locks/`, so a run that starts while
+the last one is still working leaves at once with exit code 0. A script exits
+with a code other than 0 only when it could not do its work, for example with
+the database down.
+
+On a plain server, install [docker/cron/crontab.example](docker/cron/crontab.example)
+with `crontab -e`. With Docker, an optional service runs these PHP scripts in a
+loop and writes their output to its log; the default `docker compose up` does
+not start it:
+
+```sh
+docker compose --profile scheduler up -d
+docker compose logs scheduler
+```
+
+## Backups
+
+`bin/backup.sh` writes a compressed dump of the database to `storage/backups/`
+and keeps the newest 14. `bin/restore.sh` loads one into a database.
+
+```sh
+docker compose exec app bash bin/backup.sh
+```
+
+[docs/backup.md](docs/backup.md) covers scheduling, retention and restoring. The
+restore procedure was run against a scratch database and the copy compared with
+the source; the commands and their output are in that document.
 
 ## Sending a signed test webhook
 
@@ -135,6 +181,10 @@ its first start.
 
 Templates are excluded from PHP_CodeSniffer and PHPStan on purpose: PSR-12
 does not fit mixed HTML/PHP files. They are still linted with `php -l`.
+
+On every push and pull request to `main`, the GitHub Actions workflow in
+`.github/workflows/ci.yml` installs the dependencies on PHP 8.3, starts a
+MariaDB 11 service and runs the same four checks as separate steps.
 
 ## Migrations
 
@@ -229,6 +279,23 @@ migrations again. Keeping one schema change per file makes this rare.
   searched email address would end up there. The Apache log records the path
   only, and no Referer header.
 
+- **The carrier is behind an interface, and simulated.** `ShipmentService` only
+  knows `CarrierInterface`. `FakeCarrier` keeps its own records, derives the
+  tracking number from the order number and moves a parcel on with the clock,
+  so shipping can be tried and tested without any outside service.
+- **The carrier is called outside the transaction.** A slow carrier must not
+  hold row locks. The order number is the idempotency reference: if the save
+  fails after the carrier answered, shipping again gets the same tracking
+  number. The save then locks the order, and a unique key allows one shipment
+  per order.
+- **Sync with backoff, one run at a time.** A failed tracking read is retried
+  with a doubling wait and given up after 10 attempts instead of being repeated
+  forever. A `flock` on a lock file keeps two cron runs apart, and the system
+  frees it if a run dies.
+- **A short lock wait.** The connection sets `innodb_lock_wait_timeout` to 5
+  seconds instead of 50, so a locked row cannot stall a request for minutes. An
+  action on an order or shipment that gives up asks to try again.
+
 ## Known limits
 
 - The per-IP login limit uses the address Apache sees. Behind Docker Desktop
@@ -247,6 +314,12 @@ migrations again. Keeping one schema change per file makes this rare.
   a few hundred bins, not tens of thousands.
 - There is no user management screen. Users come from the seed script.
 - Orders cannot be cancelled.
+- The only carrier is simulated.
+- Backups stay on the same machine, are not encrypted and nothing alerts when
+  one fails to run. Copying them elsewhere is left to whoever runs the system.
+- One shipment per order: no partial shipments and no returns.
+- No notification e-mails are sent. The low stock report is only printed, and
+  mailing it is left to cron.
 - Discounts, shipping costs, tax and currency of Shopify orders are ignored.
 - A Shopify order fails to import if it has a free line item, a line without a
   SKU (a custom item or a tip), a SKU longer than 64 characters, the same SKU
