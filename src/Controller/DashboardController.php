@@ -10,6 +10,7 @@ use MiniWms\Dto\LocationTotals;
 use MiniWms\Service\LocationService;
 use MiniWms\Service\OrderService;
 use MiniWms\Service\ProductService;
+use MiniWms\Service\ShipmentService;
 use MiniWms\Service\StockService;
 use MiniWms\Support\Chart\ActivityChart;
 use MiniWms\Support\Chart\MeterChart;
@@ -18,6 +19,7 @@ final class DashboardController
 {
     private const LOW_STOCK_ROWS = 6;
     private const RECENT_ROWS = 8;
+    private const PENDING_SHIPMENTS = 4;
 
     public function __construct(
         private readonly View $view,
@@ -25,6 +27,7 @@ final class DashboardController
         private readonly LocationService $locations,
         private readonly StockService $stock,
         private readonly OrderService $orders,
+        private readonly ShipmentService $shipments,
     ) {
     }
 
@@ -37,6 +40,8 @@ final class DashboardController
         return Response::html($this->view->render('dashboard/index', [
             'title' => 'Dashboard',
             'orderCounts' => $this->orders->countByStatus(),
+            'pendingCount' => $this->shipments->countPending(),
+            'pendingShipments' => $this->shipments->pending(self::PENDING_SHIPMENTS),
             'activeProducts' => $this->products->countActive(),
             'activeLocations' => $this->locations->countActive(),
             'unitsOnHand' => array_sum(array_map(static fn (LocationTotals $row): int => $row->units, $totals)),

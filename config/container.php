@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use MiniWms\Carrier\CarrierInterface;
+use MiniWms\Carrier\FakeCarrier;
 use MiniWms\Controller\AuthController;
 use MiniWms\Controller\CustomerController;
 use MiniWms\Controller\DashboardController;
@@ -9,6 +11,7 @@ use MiniWms\Controller\InventoryController;
 use MiniWms\Controller\LocationController;
 use MiniWms\Controller\OrderController;
 use MiniWms\Controller\ProductController;
+use MiniWms\Controller\ShipmentController;
 use MiniWms\Controller\WebhookController;
 use MiniWms\Controller\WebhookEventController;
 use MiniWms\Core\Clock;
@@ -20,11 +23,13 @@ use MiniWms\Core\Logger;
 use MiniWms\Core\Session;
 use MiniWms\Core\SystemClock;
 use MiniWms\Core\View;
+use MiniWms\Repository\CarrierParcelRepository;
 use MiniWms\Repository\CustomerRepository;
 use MiniWms\Repository\LocationRepository;
 use MiniWms\Repository\LoginAttemptRepository;
 use MiniWms\Repository\OrderRepository;
 use MiniWms\Repository\ProductRepository;
+use MiniWms\Repository\ShipmentRepository;
 use MiniWms\Repository\StockRepository;
 use MiniWms\Repository\UserRepository;
 use MiniWms\Repository\WebhookEventRepository;
@@ -34,6 +39,7 @@ use MiniWms\Service\LocationService;
 use MiniWms\Service\LoginThrottle;
 use MiniWms\Service\OrderService;
 use MiniWms\Service\ProductService;
+use MiniWms\Service\ShipmentService;
 use MiniWms\Service\ShopifyHmacVerifier;
 use MiniWms\Service\ShopifyOrderMapper;
 use MiniWms\Service\StockService;
@@ -84,6 +90,15 @@ return static function (Config $config): Container {
         WebhookEventRepository::class,
         static fn (Container $c): WebhookEventRepository => new WebhookEventRepository($c->get(Database::class)),
     );
+    $container->set(ShipmentRepository::class, static fn (Container $c): ShipmentRepository => new ShipmentRepository(
+        $c->get(Database::class),
+    ));
+
+    // Carrier. The only implementation is a simulation.
+    $container->set(CarrierInterface::class, static fn (Container $c): CarrierInterface => new FakeCarrier(
+        new CarrierParcelRepository($c->get(Database::class)),
+        $c->get(Clock::class),
+    ));
 
     // Services
     $container->set(LoginThrottle::class, static fn (Container $c): LoginThrottle => new LoginThrottle(
@@ -125,6 +140,15 @@ return static function (Config $config): Container {
         $c->get(Clock::class),
         $c->get(Logger::class),
     ));
+    $container->set(ShipmentService::class, static fn (Container $c): ShipmentService => new ShipmentService(
+        $c->get(Database::class),
+        $c->get(ShipmentRepository::class),
+        $c->get(OrderRepository::class),
+        $c->get(OrderService::class),
+        $c->get(CarrierInterface::class),
+        $c->get(Clock::class),
+        $c->get(Logger::class),
+    ));
     $container->set(
         ShopifyHmacVerifier::class,
         static fn (): ShopifyHmacVerifier => new ShopifyHmacVerifier($config->shopifyWebhookSecret),
@@ -158,6 +182,7 @@ return static function (Config $config): Container {
             $c->get(LocationService::class),
             $c->get(StockService::class),
             $c->get(OrderService::class),
+            $c->get(ShipmentService::class),
         ),
     );
     $container->set(CustomerController::class, static fn (Container $c): CustomerController => new CustomerController(
@@ -171,6 +196,15 @@ return static function (Config $config): Container {
         $c->get(AuthService::class),
         $c->get(View::class),
         $c->get(Session::class),
+        $c->get(ShipmentService::class),
+        $c->get(Logger::class),
+    ));
+    $container->set(ShipmentController::class, static fn (Container $c): ShipmentController => new ShipmentController(
+        $c->get(ShipmentService::class),
+        $c->get(AuthService::class),
+        $c->get(View::class),
+        $c->get(Session::class),
+        $c->get(Logger::class),
     ));
     $container->set(
         WebhookEventController::class,

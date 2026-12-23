@@ -10,6 +10,7 @@ use MiniWms\Support\Money;
  * @var MiniWms\Dto\Order $order
  * @var MiniWms\Dto\Customer $customer
  * @var list<MiniWms\Dto\OrderLine> $lines
+ * @var MiniWms\Dto\ShipmentDetails|null $tracking
  * @var string $csrfToken
  */
 
@@ -25,6 +26,7 @@ $steps = [
 $action = match ($order->status) {
     OrderStatus::New, OrderStatus::OnHold => ['reserve', 'Reserve stock'],
     OrderStatus::Reserved => ['pick', 'Mark as picked'],
+    OrderStatus::Picked => ['ship', 'Ship'],
     default => null,
 };
 
@@ -48,10 +50,6 @@ require __DIR__ . '/../partials/breadcrumbs.php';
     <?php endif; ?>
 </header>
 
-<?php if ($order->status === OrderStatus::Picked) : ?>
-    <p class="alert">Shipping is not available yet.</p>
-<?php endif; ?>
-
 <section class="card progress" aria-label="Progress of the order">
     <ol class="steps">
         <?php foreach ($steps as [$state, $at]) : ?>
@@ -72,6 +70,10 @@ require __DIR__ . '/../partials/breadcrumbs.php';
         <?php endif; ?>
     </p>
 </section>
+
+<?php if ($tracking !== null) : ?>
+    <?php require __DIR__ . '/../partials/shipment-card.php'; ?>
+<?php endif; ?>
 
 <div class="split split--late">
     <section>

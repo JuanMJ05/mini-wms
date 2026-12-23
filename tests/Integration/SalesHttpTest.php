@@ -6,6 +6,8 @@ namespace MiniWms\Tests\Integration;
 
 use Closure;
 use ErrorException;
+use MiniWms\Carrier\CarrierInterface;
+use MiniWms\Carrier\FakeCarrier;
 use MiniWms\Core\App;
 use MiniWms\Core\Clock;
 use MiniWms\Core\Config;
@@ -23,19 +25,21 @@ use MiniWms\Dto\OrderLineInput;
 use MiniWms\Dto\ProductInput;
 use MiniWms\Enum\OrderStatus;
 use MiniWms\Enum\Role;
+use MiniWms\Repository\CarrierParcelRepository;
 use MiniWms\Repository\UserRepository;
 use MiniWms\Service\AuthService;
 use MiniWms\Service\CustomerService;
 use MiniWms\Service\LocationService;
 use MiniWms\Service\OrderService;
 use MiniWms\Service\ProductService;
+use MiniWms\Service\ShipmentService;
 use MiniWms\Service\StockService;
 use MiniWms\Service\WebhookService;
 use MiniWms\Tests\Support\FixedClock;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 
-/** Customers, orders and webhook events through HTTP. */
+/** Customers, orders, shipments and webhook events through HTTP. */
 final class SalesHttpTest extends DatabaseTestCase
 {
     private const PASSWORD = 'test-password';
@@ -293,13 +297,108 @@ final class SalesHttpTest extends DatabaseTestCase
 
         self::assertSame(303, $this->post('/orders/' . $orderId . '/pick')->status);
         self::assertSame(OrderStatus::Picked, $this->orderStatus($orderId));
-        self::assertStringContainsString('Shipping is not available yet.', $this->get('/orders/' . $orderId)->body);
+        self::assertStringContainsString('/orders/' . $orderId . '/ship"', $this->get('/orders/' . $orderId)->body);
 
         $this->post('/orders/' . $orderId . '/pick');
         $page = $this->get('/orders/' . $orderId)->body;
         self::assertStringContainsString('Only reserved orders can be picked.', $page);
         $this->post('/orders/' . $orderId . '/reserve');
         self::assertStringContainsString('alert alert--error', $this->get('/orders/' . $orderId)->body);
+    }
+
+    #[Test]
+    public function asksToTryAgainWhenAReservationOrAPickCannotGetItsLock(): void
+    {
+        [$customerId] = $this->createCustomerAndStock(10);
+        $reserved = $this->order($customerId, 3);
+        $onHold = $this->order($customerId, 50);
+        $this->signIn(Role::Clerk);
+
+        foreach (['reserve' => $onHold, 'pick' => $reserved] as $action => $orderId) {
+            $holder = $this->holding('SELECT id FROM orders WHERE id = ' . $orderId . ' FOR UPDATE');
+            $response = $this->withoutLockWait(
+                fn (): Response => $this->post('/orders/' . $orderId . '/' . $action)
+            );
+            $holder->connection()->rollback();
+
+            self::assertSame(303, $response->status, $action);
+            self::assertStringContainsString('Please try again.', $this->get('/orders/' . $orderId)->body);
+            $log = (string) file_get_contents($this->logFile);
+            self::assertStringContainsString('{"order":' . $orderId . ',"code":1205}', $log);
+        }
+        self::assertSame(OrderStatus::OnHold, $this->orderStatus($onHold));
+        self::assertSame(OrderStatus::Reserved, $this->orderStatus($reserved));
+    }
+
+    #[Test]
+    public function shipsFromTheOrderPageAndListsTheShipment(): void
+    {
+        [$customerId] = $this->createCustomerAndStock(10);
+        $orderId = $this->pickedOrder($customerId);
+        $this->signIn(Role::Clerk);
+
+        $response = $this->post('/orders/' . $orderId . '/ship');
+
+        self::assertSame('/orders/' . $orderId, $response->headers['Location']);
+        $page = $this->get('/orders/' . $orderId)->body;
+        self::assertSame(1, preg_match('/The order is shipped with tracking number (SIM\w+)\./', $page, $matches));
+        $number = $matches[1] ?? '';
+        self::assertStringContainsString('Simulated carrier', $page);
+        self::assertStringContainsString('tag--label_created', $page);
+        self::assertStringContainsString('No tracking updates yet.', $page);
+        self::assertStringNotContainsString('/sync"', $page);
+        self::assertStringNotContainsString('/ship"', $page);
+
+        foreach ([Role::Clerk, Role::Admin] as $role) {
+            $_SESSION = [];
+            $this->signIn($role);
+            self::assertStringContainsString($number, $this->get('/shipments')->body, $role->value);
+            self::assertStringContainsString($number, $this->get('/shipments', ['status' => 'label_created'])->body);
+            self::assertStringNotContainsString($number, $this->get('/shipments', ['status' => 'delivered'])->body);
+            $dashboard = $this->get('/')->body;
+            self::assertStringContainsString('data-total="pending">1<', $dashboard);
+            self::assertMatchesRegularExpression('#pipeline__state" href="/orders/' . $orderId . '"#', $dashboard);
+        }
+
+        $admin = $this->get('/orders/' . $orderId)->body;
+        self::assertSame(1, preg_match('#action="(/shipments/\d+/sync)"#', $admin, $matches));
+        self::assertSame(303, $this->post($matches[1] ?? '')->status);
+        $page = $this->get('/orders/' . $orderId)->body;
+        self::assertStringContainsString('The tracking is up to date.', $page);
+        self::assertStringContainsString('Shipping label created', $page);
+    }
+
+    #[Test]
+    public function onlyAnAdminCanSyncAShipment(): void
+    {
+        [$customerId] = $this->createCustomerAndStock(10);
+        $orderId = $this->pickedOrder($customerId);
+        $shipment = $this->container->get(ShipmentService::class)->ship($orderId, null);
+        $this->signIn(Role::Clerk);
+
+        self::assertSame(403, $this->post('/shipments/' . $shipment->id . '/sync')->status);
+        self::assertNull($this->container->get(ShipmentService::class)->forOrder($orderId)?->shipment->lastSyncedAt);
+    }
+
+    #[Test]
+    public function saysWhenTheCarrierIsUnavailable(): void
+    {
+        [$customerId] = $this->createCustomerAndStock(10);
+        $orderId = $this->pickedOrder($customerId);
+        $db = $this->db;
+        $this->container->set(CarrierInterface::class, static fn (): CarrierInterface => new FakeCarrier(
+            new CarrierParcelRepository($db),
+            new FixedClock(),
+            static fn (): bool => true,
+        ));
+        $this->signIn(Role::Clerk);
+
+        self::assertSame(303, $this->post('/orders/' . $orderId . '/ship')->status);
+
+        $page = $this->get('/orders/' . $orderId)->body;
+        self::assertStringContainsString('The carrier is unavailable.', $page);
+        self::assertStringContainsString('/ship"', $page);
+        self::assertSame(OrderStatus::Picked, $this->orderStatus($orderId));
     }
 
     #[Test]
@@ -410,7 +509,7 @@ final class SalesHttpTest extends DatabaseTestCase
         self::assertSame(404, $this->get('/orders/new', ['customer_id' => '999'])->status);
         $posts = [
             '/customers/999', '/customers/999/delete', '/orders/999/reserve', '/orders/999/pick',
-            '/webhooks/999/retry',
+            '/webhooks/999/retry', '/orders/999/ship', '/shipments/999/sync',
         ];
         foreach ($posts as $path) {
             self::assertSame(404, $this->post($path, $this->customerForm())->status, $path);
@@ -450,6 +549,7 @@ final class SalesHttpTest extends DatabaseTestCase
             ['GET', '/orders'], ['GET', '/orders/new'], ['POST', '/orders'], ['POST', '/orders/retry-on-hold'],
             ['GET', '/orders/1'], ['POST', '/orders/1/reserve'], ['POST', '/orders/1/pick'],
             ['GET', '/webhooks'], ['POST', '/webhooks/1/retry'],
+            ['GET', '/shipments'], ['POST', '/orders/1/ship'], ['POST', '/shipments/1/sync'],
         ];
 
         foreach ($routes as [$method, $path]) {
@@ -501,6 +601,14 @@ final class SalesHttpTest extends DatabaseTestCase
         $input = new OrderInput((string) $customerId, [new OrderLineInput('MUG-1', (string) $quantity)]);
 
         return $this->container->get(OrderService::class)->create($input, null)->id;
+    }
+
+    private function pickedOrder(int $customerId): int
+    {
+        $id = $this->order($customerId, 2);
+        $this->container->get(OrderService::class)->pick($id, null);
+
+        return $id;
     }
 
     private function orderStatus(int $orderId): OrderStatus

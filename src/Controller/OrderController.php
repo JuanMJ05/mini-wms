@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MiniWms\Controller;
 
+use MiniWms\Core\Database;
+use MiniWms\Core\Logger;
 use MiniWms\Core\Request;
 use MiniWms\Core\Response;
 use MiniWms\Core\Session;
@@ -19,6 +21,8 @@ use MiniWms\Exception\ValidationException;
 use MiniWms\Service\AuthService;
 use MiniWms\Service\CustomerService;
 use MiniWms\Service\OrderService;
+use MiniWms\Service\ShipmentService;
+use mysqli_sql_exception;
 
 final class OrderController
 {
@@ -31,6 +35,8 @@ final class OrderController
         private readonly AuthService $auth,
         private readonly View $view,
         private readonly Session $session,
+        private readonly ShipmentService $shipments,
+        private readonly Logger $logger,
     ) {
     }
 
@@ -60,6 +66,7 @@ final class OrderController
             'order' => $details->order,
             'customer' => $details->customer,
             'lines' => $details->lines,
+            'tracking' => $this->shipments->forOrder($id),
         ]);
     }
 
@@ -129,6 +136,8 @@ final class OrderController
             }
         } catch (ValidationException $exception) {
             $this->session->flash('error', implode(' ', $exception->errors()));
+        } catch (mysqli_sql_exception $e) {
+            $this->tryAgain($e, $id);
         }
 
         return Response::redirect('/orders/' . $id);
@@ -141,6 +150,8 @@ final class OrderController
             $this->session->flash('success', 'The order is picked.');
         } catch (ValidationException $exception) {
             $this->session->flash('error', implode(' ', $exception->errors()));
+        } catch (mysqli_sql_exception $e) {
+            $this->tryAgain($e, $id);
         }
 
         return Response::redirect('/orders/' . $id);
@@ -159,6 +170,16 @@ final class OrderController
         );
 
         return Response::redirect('/orders');
+    }
+
+    /** For a lock the database gave up on. Any other database error stays an error. */
+    private function tryAgain(mysqli_sql_exception $e, int $id): void
+    {
+        if (!Database::isLockFailure($e)) {
+            throw $e;
+        }
+        $this->logger->error('Order action gave up on a lock', ['order' => $id, 'code' => $e->getCode()]);
+        $this->session->flash('error', 'Someone else is working on this order. Please try again.');
     }
 
     /** @return list<OrderLineInput> in the order of the rows on the form */

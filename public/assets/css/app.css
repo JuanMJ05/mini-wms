@@ -2164,6 +2164,101 @@
         border-style: dashed;
     }
 
+    /* Shipments: the tag of each carrier status, the card on an order and its history. */
+
+    .tag:is(.tag--in_transit, .tag--out_for_delivery, .tag--delivered)::before {
+        content: "";
+        width: 0.75rem;
+        height: 0.75rem;
+        background: currentColor;
+        mask: var(--icon) center / contain no-repeat;
+    }
+
+    .tag--label_created {
+        border-style: dashed;
+    }
+
+    .tag--in_transit {
+        --icon: url("../icons/transfer.svg");
+    }
+
+    .tag--out_for_delivery {
+        --icon: url("../icons/next.svg");
+        border-color: var(--accent);
+        background: var(--accent-soft);
+    }
+
+    .tag--delivered {
+        --icon: url("../icons/success.svg");
+        border-color: var(--accent-deco);
+        background: var(--accent-deco);
+        color: var(--on-deco);
+    }
+
+    .shipment {
+        margin-block-end: var(--space-5);
+    }
+
+    .shipment__body {
+        display: grid;
+        gap: var(--space-4) var(--space-6);
+        align-items: start;
+    }
+
+    @media (min-width: 56rem) {
+        .shipment__body {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+    }
+
+    .timeline {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        font-size: var(--text-sm);
+    }
+
+    /* A line down the left with a dot per event; the latest one is filled. */
+    .timeline li {
+        position: relative;
+        display: grid;
+        padding: 0 0 var(--space-4) var(--space-5);
+    }
+
+    .timeline li::before {
+        content: "";
+        position: absolute;
+        z-index: 1;
+        inset-block-start: 0.35rem;
+        inset-inline-start: 0;
+        width: 0.625rem;
+        height: 0.625rem;
+        border: 2px solid var(--accent);
+        border-radius: 50%;
+        background: var(--surface);
+    }
+
+    .timeline li:not(:last-child)::after {
+        content: "";
+        position: absolute;
+        inset-block: 0.35rem -0.35rem;
+        inset-inline-start: calc(0.3125rem - 1px);
+        border-inline-start: 2px solid var(--border);
+    }
+
+    .timeline li:last-child {
+        padding-block-end: 0;
+    }
+
+    .timeline li:last-child::before {
+        background: var(--accent);
+    }
+
+    .timeline__when {
+        color: var(--text-muted);
+        font-size: var(--text-xs);
+    }
+
     /* Motion */
 
     @media (prefers-reduced-motion: no-preference) {

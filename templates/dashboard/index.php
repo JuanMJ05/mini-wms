@@ -18,6 +18,8 @@ use MiniWms\Support\Chart\MeterChart;
  * @var list<float> $lowStockWidths
  * @var list<MiniWms\Dto\MovementRecord> $recent
  * @var array<string, int> $orderCounts
+ * @var int $pendingCount
+ * @var list<MiniWms\Dto\Shipment> $pendingShipments
  */
 
 ?>
@@ -66,6 +68,32 @@ use MiniWms\Support\Chart\MeterChart;
             </li>
         <?php endforeach; ?>
     </ul>
+</section>
+
+<section class="card pipeline" aria-labelledby="pending-title">
+    <div class="section__header">
+        <h2 id="pending-title">Pending shipments
+            <span class="muted" data-total="pending"><?= e($pendingCount) ?></span></h2>
+        <a href="/shipments">All shipments</a>
+    </div>
+    <?php if ($pendingShipments === []) : ?>
+        <p class="muted">No parcel is waiting to be delivered.</p>
+    <?php else : ?>
+        <ul class="pipeline__states">
+            <?php foreach ($pendingShipments as $shipment) : ?>
+                <li>
+                    <a class="pipeline__state" href="/orders/<?= e($shipment->orderId) ?>">
+                        <span class="mono"><?= e($shipment->orderNumber) ?></span>
+                        <?php require __DIR__ . '/../partials/shipment-status.php'; ?>
+                        <span class="muted">Shipped <?= time_tag($shipment->createdAt) ?></span>
+                    </a>
+                </li>
+            <?php endforeach; ?>
+        </ul>
+        <?php if ($pendingCount > count($pendingShipments)) : ?>
+            <p class="field__help">The oldest <?= e(count($pendingShipments)) ?> are shown.</p>
+        <?php endif; ?>
+    <?php endif; ?>
 </section>
 
 <div class="split">

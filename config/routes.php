@@ -9,6 +9,7 @@ use MiniWms\Controller\InventoryController;
 use MiniWms\Controller\LocationController;
 use MiniWms\Controller\OrderController;
 use MiniWms\Controller\ProductController;
+use MiniWms\Controller\ShipmentController;
 use MiniWms\Controller\WebhookController;
 use MiniWms\Controller\WebhookEventController;
 use MiniWms\Core\Router;
@@ -66,6 +67,10 @@ return static function (Router $router): void {
     $router->get('/orders/{id:int}', [OrderController::class, 'show']);
     $router->post('/orders/{id:int}/reserve', [OrderController::class, 'reserve']);
     $router->post('/orders/{id:int}/pick', [OrderController::class, 'pick']);
+    $router->post('/orders/{id:int}/ship', [ShipmentController::class, 'ship']);
+
+    $router->get('/shipments', [ShipmentController::class, 'index']);
+    $router->post('/shipments/{id:int}/sync', [ShipmentController::class, 'sync'], Access::Admin);
 
     $router->get('/webhooks', [WebhookEventController::class, 'index'], Access::Admin);
     $router->post('/webhooks/{id:int}/retry', [WebhookEventController::class, 'retry'], Access::Admin);
