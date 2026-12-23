@@ -16,8 +16,10 @@ while true; do
     fi
     today=$(date -u +%F)
     if [ "$reported" != "$today" ] && [ "$(date -u +%H)" -ge 7 ]; then
-        php bin/low-stock-report.php
-        reported=$today
+        # A report that failed is tried again on the next minute.
+        if php bin/low-stock-report.php; then
+            reported=$today
+        fi
     fi
 
     # 30 is the shortest cycle that holds both intervals.

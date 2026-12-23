@@ -23,6 +23,13 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # Apache starts after "composer install" and the migrations of the first start.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost/login"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5m
 
   # Optional cron stand-in: docker compose --profile scheduler up -d
   scheduler:
@@ -30,12 +37,13 @@ services:
     pull_policy: never
     profiles: ["scheduler"]
     entrypoint: ["sh", "docker/php/scheduler.sh"]
+    restart: unless-stopped
     volumes:
       - .:/var/www/html
     environment: *app-environment
     depends_on:
       app:
-        condition: service_started
+        condition: service_healthy
       db:
         condition: service_healthy
 
