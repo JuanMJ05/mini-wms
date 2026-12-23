@@ -163,9 +163,37 @@ final class Database
         }
     }
 
+    /**
+     * Runs $fn again when it fails with a deadlock or a lock wait timeout. Inside a transaction
+     * it runs once, because only the outermost level can repeat the whole transaction.
+     *
+     * @template T
+     * @param callable(): T $fn
+     * @return T
+     */
+    public function retryOnDeadlock(callable $fn, int $attempts = 3): mixed
+    {
+        $attempt = 1;
+        while (true) {
+            try {
+                return $fn();
+            } catch (mysqli_sql_exception $e) {
+                if ($this->inTransaction() || $attempt >= $attempts || !$this->isLockFailure($e)) {
+                    throw $e;
+                }
+                $attempt++;
+            }
+        }
+    }
+
     public function inTransaction(): bool
     {
         return $this->transactionDepth > 0;
+    }
+
+    private function isLockFailure(mysqli_sql_exception $e): bool
+    {
+        return in_array($e->getCode(), [self::ERROR_DEADLOCK, self::ERROR_LOCK_WAIT_TIMEOUT], true);
     }
 
     /** A failed rollback means the connection is unusable, so the next use opens a new one. */
@@ -215,8 +243,7 @@ final class Database
         } catch (mysqli_sql_exception $e) {
             // A deadlock (and, depending on server settings, a lock timeout) ends the transaction
             // on the server, so anything run afterwards would be committed on its own.
-            $endsTransaction = in_array($e->getCode(), [self::ERROR_DEADLOCK, self::ERROR_LOCK_WAIT_TIMEOUT], true);
-            if ($endsTransaction && $this->transactionDepth > 0) {
+            if ($this->isLockFailure($e) && $this->transactionDepth > 0) {
                 $this->rollbackOnly = true;
                 $this->transactionLost = true;
             }

@@ -199,6 +199,81 @@ final class DatabaseTest extends DatabaseTestCase
         self::assertSame(0, $this->db->execute($update, ['a', $id + 1]));
     }
 
+    public function testRetriesADeadlockUntilItSucceeds(): void
+    {
+        $runs = 0;
+
+        $result = $this->db->retryOnDeadlock(function () use (&$runs): string {
+            return $this->db->transaction(function () use (&$runs): string {
+                $this->insertAttempt('a');
+                if (++$runs < 3) {
+                    throw new mysqli_sql_exception('deadlock', $runs === 1 ? 1213 : 1205);
+                }
+
+                return 'done';
+            });
+        });
+
+        self::assertSame('done', $result);
+        self::assertSame(3, $runs);
+        self::assertSame(1, $this->countAttempts());
+    }
+
+    public function testGivesUpAfterTheLimitAndRethrowsTheLastError(): void
+    {
+        $runs = 0;
+
+        $work = function () use (&$runs): never {
+            throw new mysqli_sql_exception('attempt ' . ++$runs, 1213);
+        };
+
+        $error = $this->errorFrom(fn () => $this->db->retryOnDeadlock($work, 4));
+
+        self::assertSame(4, $runs);
+        self::assertSame('attempt 4', $error?->getMessage());
+    }
+
+    public function testDoesNotRetryOtherErrors(): void
+    {
+        foreach ([new mysqli_sql_exception('duplicate', 1062), new RuntimeException('other', 1213)] as $thrown) {
+            $runs = 0;
+
+            $work = function () use ($thrown, &$runs): never {
+                $runs++;
+
+                throw $thrown;
+            };
+
+            $error = $this->errorFrom(fn () => $this->db->retryOnDeadlock($work));
+
+            self::assertSame($thrown, $error);
+            self::assertSame(1, $runs);
+        }
+    }
+
+    public function testRetriesAtTheOutermostLevelOnly(): void
+    {
+        $outer = 0;
+        $inner = 0;
+        $work = function () use (&$inner): never {
+            $inner++;
+
+            throw new mysqli_sql_exception('deadlock', 1213);
+        };
+
+        $repeated = function () use (&$outer, $work): void {
+            $outer++;
+            $this->db->transaction(fn () => $this->db->retryOnDeadlock($work));
+        };
+
+        $error = $this->errorFrom(fn () => $this->db->retryOnDeadlock($repeated));
+
+        self::assertInstanceOf(mysqli_sql_exception::class, $error);
+        self::assertSame(3, $outer);
+        self::assertSame(3, $inner);
+        self::assertFalse($this->db->inTransaction());
+    }
+
     private function errorFrom(callable $fn): ?Throwable
     {
         try {
