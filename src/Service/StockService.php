@@ -6,6 +6,7 @@ namespace MiniWms\Service;
 
 use Closure;
 use DateTimeImmutable;
+use LogicException;
 use MiniWms\Core\Clock;
 use MiniWms\Core\Database;
 use MiniWms\Dto\DailyActivity;
@@ -17,6 +18,8 @@ use MiniWms\Dto\Page;
 use MiniWms\Dto\Product;
 use MiniWms\Dto\ProductStock;
 use MiniWms\Dto\StockLevel;
+use MiniWms\Dto\StockQuantity;
+use MiniWms\Dto\StockReservation;
 use MiniWms\Enum\MovementType;
 use MiniWms\Exception\InsufficientStockException;
 use MiniWms\Exception\NotFoundException;
@@ -169,10 +172,7 @@ final class StockService
                 ? $this->lockOrCreate($productId, $locationId)
                 : $this->stock->lockLevel($productId, $locationId) ?? $this->emptyLevel($productId, $locationId);
             if ($level->available() + $delta < 0) {
-                throw new InsufficientStockException(sprintf(
-                    'Not enough stock. At most %d can be removed from this location.',
-                    $level->available(),
-                ));
+                throw $this->shortOfStock('removed', $level);
             }
             $this->assertFits($level->onHand + $delta, 'delta');
 
@@ -214,10 +214,7 @@ final class StockService
 
             $source = $levels[$fromLocationId] ?? $this->emptyLevel($productId, $fromLocationId);
             if ($source->available() < $quantity) {
-                throw new InsufficientStockException(sprintf(
-                    'Not enough stock. At most %d can be moved from this location.',
-                    $source->available(),
-                ));
+                throw $this->shortOfStock('moved', $source);
             }
             // Created only now, so a refused transfer never inserts a row.
             $target = $levels[$toLocationId] ?? $this->lockOrCreate($productId, $toLocationId);
@@ -228,6 +225,66 @@ final class StockService
             $this->apply($now, MovementType::Transfer, $source, -$quantity, $toLocationId, null, $userId);
             $this->apply($now, MovementType::Transfer, $target, $quantity, $fromLocationId, null, $userId);
         });
+    }
+
+    /**
+     * Reserves all the units or none. Takes from the lowest location id first: a fixed rule that
+     * empties locations in a stable order. Must run inside the transaction that updates the order.
+     *
+     * @param array<int, int> $quantities units needed by product id
+     */
+    public function reserveForOrder(
+        int $orderId,
+        array $quantities,
+        ?int $userId,
+        DateTimeImmutable $at,
+    ): StockReservation {
+        $levels = $this->lockProducts(array_keys($quantities));
+        $active = array_flip($this->locations->activeIds());
+
+        $taken = [];
+        $missing = [];
+        foreach ($quantities as $productId => $needed) {
+            foreach ($levels[$productId] ?? [] as $locationId => $level) {
+                $units = isset($active[$locationId]) ? min($needed, $level->available()) : 0;
+                if ($units > 0) {
+                    $taken[] = new StockQuantity($productId, $locationId, $units);
+                    $needed -= $units;
+                }
+            }
+            if ($needed > 0) {
+                $missing[$productId] = $needed;
+            }
+        }
+        if ($missing !== []) {
+            return new StockReservation([], $missing);
+        }
+
+        foreach ($taken as $take) {
+            $level = $levels[$take->productId][$take->locationId];
+            $this->apply($at, MovementType::Reserve, $level, 0, null, null, $userId, $take->quantity, $orderId);
+        }
+
+        return new StockReservation($taken, []);
+    }
+
+    /**
+     * Takes reserved units out of their locations. Must run inside the transaction that updates the order.
+     *
+     * @param list<StockQuantity> $allocations what was reserved, one entry per product and location
+     */
+    public function pickForOrder(int $orderId, array $allocations, ?int $userId, DateTimeImmutable $at): void
+    {
+        $levels = $this->lockProducts(array_map(static fn (StockQuantity $a): int => $a->productId, $allocations));
+
+        foreach ($allocations as $allocation) {
+            $level = $levels[$allocation->productId][$allocation->locationId] ?? null;
+            if ($level === null || $level->reserved < $allocation->quantity) {
+                throw new LogicException('The reserved stock of this order is missing.');
+            }
+            $units = -$allocation->quantity;
+            $this->apply($at, MovementType::Pick, $level, $units, null, null, $userId, $units, $orderId);
+        }
     }
 
     /** @return Page<ProductStock> */
@@ -324,6 +381,37 @@ final class StockService
         $this->db->retryOnDeadlock(fn () => $this->db->transaction($work));
     }
 
+    /**
+     * Locks the balances in one statement, in (product, location) order, so two orders that share
+     * products cannot lock them in opposite order.
+     *
+     * @param list<int> $productIds
+     * @return array<int, array<int, StockLevel>> by product id, then location id
+     */
+    private function lockProducts(array $productIds): array
+    {
+        if (!$this->db->inTransaction()) {
+            throw new LogicException('Stock can only be locked inside a transaction.');
+        }
+
+        $levels = [];
+        foreach ($this->stock->lockLevelsForProducts(array_values(array_unique($productIds))) as $level) {
+            $levels[$level->productId][$level->locationId] = $level;
+        }
+
+        return $levels;
+    }
+
+    private function shortOfStock(string $verb, StockLevel $level): InsufficientStockException
+    {
+        $message = sprintf('Not enough stock. At most %d can be %s from this location.', $level->available(), $verb);
+        if ($level->reserved > 0) {
+            $message .= sprintf(' Another %d are reserved for orders.', $level->reserved);
+        }
+
+        return new InsufficientStockException($message);
+    }
+
     /** For the side that adds stock. Must run inside a transaction. */
     private function lockOrCreate(int $productId, int $locationId): StockLevel
     {
@@ -345,23 +433,26 @@ final class StockService
         ?int $counterLocationId,
         ?string $reason,
         ?int $userId,
+        int $reservedDelta = 0,
+        ?int $orderId = null,
     ): void {
         $this->stock->addMovement(
             $type,
             $level->productId,
             $level->locationId,
             $onHandDelta,
-            0,
+            $reservedDelta,
             $counterLocationId,
             $reason,
             $userId,
             $at,
+            $orderId,
         );
         $this->stock->saveLevel(new StockLevel(
             $level->productId,
             $level->locationId,
             $level->onHand + $onHandDelta,
-            $level->reserved,
+            $level->reserved + $reservedDelta,
         ));
     }
 

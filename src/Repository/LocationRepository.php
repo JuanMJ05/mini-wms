@@ -112,6 +112,14 @@ final class LocationRepository
         ) > 0;
     }
 
+    /** @return list<int> */
+    public function activeIds(): array
+    {
+        $rows = $this->db->fetchAll('SELECT id FROM locations WHERE is_active = 1');
+
+        return array_map(static fn (array $row): int => (int) $row['id'], $rows);
+    }
+
     /** @param array<string, int|float|string|null> $row */
     public static function hydrate(array $row): Location
     {

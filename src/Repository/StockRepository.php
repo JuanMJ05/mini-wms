@@ -51,6 +51,34 @@ final class StockRepository
             : new StockLevel($productId, $locationId, (int) $row['on_hand'], (int) $row['reserved']);
     }
 
+    /**
+     * Only the stock rows are locked: locking the locations too would deadlock with a receipt, which
+     * locks its location first.
+     *
+     * @param list<int> $productIds
+     * @return list<StockLevel> by product id, then location id, all locked until the transaction ends
+     */
+    public function lockLevelsForProducts(array $productIds): array
+    {
+        if ($productIds === []) {
+            return [];
+        }
+        // The primary key is (product_id, location_id), so the rows are locked in that order.
+        $rows = $this->db->fetchAll(
+            'SELECT product_id, location_id, on_hand, reserved FROM stock FORCE INDEX (PRIMARY)
+              WHERE product_id IN (' . implode(', ', array_fill(0, count($productIds), '?')) . ')
+              ORDER BY product_id, location_id FOR UPDATE',
+            $productIds,
+        );
+
+        return array_map(static fn (array $row): StockLevel => new StockLevel(
+            (int) $row['product_id'],
+            (int) $row['location_id'],
+            (int) $row['on_hand'],
+            (int) $row['reserved'],
+        ), $rows);
+    }
+
     public function saveLevel(StockLevel $level): void
     {
         $matched = $this->db->execute(
@@ -72,12 +100,13 @@ final class StockRepository
         ?string $reason,
         ?int $userId,
         DateTimeImmutable $createdAt,
+        ?int $orderId = null,
     ): void {
         $this->db->execute(
             'INSERT INTO stock_movements
                 (product_id, location_id, type, on_hand_delta, reserved_delta, counter_location_id, reason, user_id,
-                 created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                 created_at, order_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             [
                 $productId,
                 $locationId,
@@ -88,6 +117,7 @@ final class StockRepository
                 $reason,
                 $userId,
                 $createdAt->format('Y-m-d H:i:s'),
+                $orderId,
             ],
         );
     }
