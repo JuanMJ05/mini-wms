@@ -22,6 +22,8 @@ final readonly class Config
     ];
     private const DEMO_APP_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
     private const MIN_APP_KEY_LENGTH = 32;
+    private const DEMO_WEBHOOK_SECRET = 'demo-shopify-webhook-secret';
+    private const MIN_WEBHOOK_SECRET_LENGTH = 32;
 
     public function __construct(
         public string $appEnv,
@@ -71,6 +73,17 @@ final readonly class Config
             ));
         }
 
+        // Optional: without it every webhook call is refused.
+        $webhookSecret = $values['SHOPIFY_WEBHOOK_SECRET'] ?? '';
+        $isWeakSecret = strlen($webhookSecret) < self::MIN_WEBHOOK_SECRET_LENGTH
+            || $webhookSecret === self::DEMO_WEBHOOK_SECRET;
+        if ($isProduction && $webhookSecret !== '' && $isWeakSecret) {
+            throw new RuntimeException(sprintf(
+                'SHOPIFY_WEBHOOK_SECRET must be empty or a private value of at least %d characters in production.',
+                self::MIN_WEBHOOK_SECRET_LENGTH,
+            ));
+        }
+
         return new self(
             appEnv: $appEnv,
             appKey: $appKey,
@@ -83,8 +96,7 @@ final readonly class Config
                 ? filter_var($values['SESSION_SECURE_COOKIE'], FILTER_VALIDATE_BOOLEAN)
                 : $isProduction,
             rootPath: $rootPath,
-            // Optional: without it every webhook call is refused.
-            shopifyWebhookSecret: $values['SHOPIFY_WEBHOOK_SECRET'] ?? '',
+            shopifyWebhookSecret: $webhookSecret,
         );
     }
 

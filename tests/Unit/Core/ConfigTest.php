@@ -51,6 +51,37 @@ final class ConfigTest extends TestCase
         ];
     }
 
+    #[DataProvider('weakSecrets')]
+    public function testProductionRejectsAWeakWebhookSecret(string $secret): void
+    {
+        $local = $this->config(['APP_ENV' => 'local', 'SHOPIFY_WEBHOOK_SECRET' => $secret]);
+        self::assertSame($secret, $local->shopifyWebhookSecret);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('SHOPIFY_WEBHOOK_SECRET');
+
+        $this->config(['SHOPIFY_WEBHOOK_SECRET' => $secret]);
+    }
+
+    /** @return array<string, array{string}> */
+    public static function weakSecrets(): array
+    {
+        $example = (string) file_get_contents(dirname(__DIR__, 3) . '/.env.example');
+        preg_match('/^SHOPIFY_WEBHOOK_SECRET=(\S+)/m', $example, $matches);
+
+        return [
+            'too short' => [str_repeat('s', 31)],
+            'demo value' => [$matches[1] ?? ''],
+        ];
+    }
+
+    public function testProductionAcceptsAStrongWebhookSecretOrNone(): void
+    {
+        self::assertSame('', $this->config([])->shopifyWebhookSecret);
+        $secret = str_repeat('s', 32);
+        self::assertSame($secret, $this->config(['SHOPIFY_WEBHOOK_SECRET' => $secret])->shopifyWebhookSecret);
+    }
+
     /** @param array<string, string> $overrides */
     private function config(array $overrides): Config
     {
