@@ -7,7 +7,6 @@ use MiniWms\Core\Config;
 use MiniWms\Core\Container;
 use MiniWms\Core\Request;
 use MiniWms\Core\Router;
-use MiniWms\Core\Session;
 
 // Errors raised before App can catch them must not reach the browser.
 ini_set('display_errors', '0');
@@ -25,5 +24,4 @@ $container = $buildContainer($config);
 $router = new Router();
 $registerRoutes($router);
 
-$container->get(Session::class)->start();
 (new App($container, $router))->handle(Request::fromGlobals())->send();

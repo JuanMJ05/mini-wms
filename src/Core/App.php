@@ -40,11 +40,16 @@ final class App
             $view->share('currentPath', $request->path);
             $view->share('flashes', []);
 
-            $auth = $this->container->get(AuthService::class);
-            $auth->forgetCurrentUser();
-            $user = $auth->currentUser();
-
-            $response = $this->dispatch($request, $user);
+            $match = $this->router->match($request->method, $request->path);
+            if ($match->route?->access === Access::Webhook) {
+                // No session is started, so no cookie is sent.
+                $response = $this->call($request, $match->route, $match->params);
+            } else {
+                $this->container->get(Session::class)->start();
+                $auth = $this->container->get(AuthService::class);
+                $auth->forgetCurrentUser();
+                $response = $this->dispatch($request, $match, $auth->currentUser());
+            }
         } catch (Throwable $exception) {
             $response = $this->serverError($exception);
         }
@@ -52,14 +57,13 @@ final class App
         return $this->secure($response);
     }
 
-    private function dispatch(Request $request, ?User $user): Response
+    private function dispatch(Request $request, RouteMatch $match, ?User $user): Response
     {
         $view = $this->container->get(View::class);
         $csrf = $this->container->get(Csrf::class);
         $view->share('currentUser', $user);
         $view->share('csrfToken', $csrf->token());
 
-        $match = $this->router->match($request->method, $request->path);
         $route = $match->route;
 
         if ($route === null) {
@@ -86,12 +90,18 @@ final class App
             $view->share('flashes', $this->container->get(Session::class)->pullFlashes());
         }
 
+        return $this->call($request, $route, $match->params);
+    }
+
+    /** @param array<string, int|string> $params */
+    private function call(Request $request, Route $route, array $params): Response
+    {
         $action = [$this->container->get($route->handler[0]), $route->handler[1]];
         if (!is_callable($action)) {
             throw new LogicException('Route handler is not callable: ' . $route->pattern);
         }
         try {
-            $response = $action($request, ...array_values($match->params));
+            $response = $action($request, ...array_values($params));
         } catch (NotFoundException) {
             return $this->notFound();
         }

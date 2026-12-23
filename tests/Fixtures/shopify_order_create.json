@@ -1,0 +1,30 @@
+{
+  "id": 820982911946154500,
+  "email": "buyer@example.com",
+  "note": "Leave at the front desk",
+  "currency": "USD",
+  "total_price": "33.50",
+  "customer": {
+    "id": 115310627314723950,
+    "first_name": "Sample",
+    "last_name": "Buyer",
+    "email": "buyer@example.com",
+    "phone": "+1 555 0100"
+  },
+  "shipping_address": {
+    "name": "Sample Recipient",
+    "first_name": "Sample",
+    "last_name": "Recipient",
+    "address1": "1 Example Street",
+    "address2": "Unit 2",
+    "city": "Springfield",
+    "province": "Illinois",
+    "zip": "62701",
+    "country_code": "us",
+    "phone": "+1 555 0101"
+  },
+  "line_items": [
+    { "sku": "MUG-1", "quantity": 2, "price": "12.50" },
+    { "sku": "PEN-1", "quantity": 5, "price": "1.7" }
+  ]
+}

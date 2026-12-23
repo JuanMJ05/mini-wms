@@ -6,6 +6,9 @@ namespace MiniWms\Core;
 
 final readonly class Request
 {
+    /** Larger bodies are not read past this size; routes that use the raw body refuse them. */
+    public const MAX_BODY_BYTES = 1048576;
+
     /** Without query string; no trailing slash except for "/". */
     public string $path;
 
@@ -37,7 +40,8 @@ final readonly class Request
             $_GET,
             $_POST,
             $_SERVER,
-            (string) file_get_contents('php://input'),
+            // One byte more than the limit, so an oversized body can be told apart.
+            (string) file_get_contents('php://input', false, null, 0, self::MAX_BODY_BYTES + 1),
         );
     }
 

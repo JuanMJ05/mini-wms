@@ -1,0 +1,15 @@
+{
+  "id": 450789469,
+  "note": null,
+  "customer": null,
+  "shipping_address": {
+    "first_name": "Walk",
+    "last_name": "In",
+    "address1": "2 Example Avenue",
+    "city": "Springfield",
+    "country_code": "US"
+  },
+  "line_items": [
+    { "sku": "MUG-1", "quantity": 1, "price": "12.50" }
+  ]
+}

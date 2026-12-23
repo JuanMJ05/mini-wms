@@ -18,6 +18,7 @@ final readonly class Config
         'DB_USER',
         'DB_PASSWORD',
         'SESSION_SECURE_COOKIE',
+        'SHOPIFY_WEBHOOK_SECRET',
     ];
     private const DEMO_APP_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
     private const MIN_APP_KEY_LENGTH = 32;
@@ -32,6 +33,7 @@ final readonly class Config
         public string $dbPassword,
         public bool $sessionSecureCookie,
         public string $rootPath,
+        public string $shopifyWebhookSecret = '',
     ) {
     }
 
@@ -81,6 +83,8 @@ final readonly class Config
                 ? filter_var($values['SESSION_SECURE_COOKIE'], FILTER_VALIDATE_BOOLEAN)
                 : $isProduction,
             rootPath: $rootPath,
+            // Optional: without it every webhook call is refused.
+            shopifyWebhookSecret: $values['SHOPIFY_WEBHOOK_SECRET'] ?? '',
         );
     }
 
