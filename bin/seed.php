@@ -19,6 +19,7 @@ use MiniWms\Service\CustomerService;
 use MiniWms\Service\LocationService;
 use MiniWms\Service\OrderService;
 use MiniWms\Service\ProductService;
+use MiniWms\Service\ShipmentService;
 use MiniWms\Service\StockService;
 use MiniWms\Service\WebhookService;
 
@@ -93,6 +94,7 @@ $locations = $container->get(LocationService::class);
 $stock = $container->get(StockService::class);
 $customers = $container->get(CustomerService::class);
 $orders = $container->get(OrderService::class);
+$shipping = $container->get(ShipmentService::class);
 $webhooks = $container->get(WebhookService::class);
 
 if ($products->list('', null, null)->items !== []) {
@@ -247,6 +249,7 @@ $picks = [
     [2, '11:00', 'g'],
     [2, '15:00', 'h'],
     [1, '08:30', 'j'],
+    [1, '12:00', 'k'],
 ];
 $shipments = [
     [9, '10:00', 'a'],
@@ -254,6 +257,8 @@ $shipments = [
     [6, '17:00', 'c'],
     [4, '09:00', 'd'],
     [3, '09:00', 'e'],
+    [1, '10:00', 'h'],
+    [1, '16:00', 'j'],
 ];
 
 // Stock and sales are replayed as one timeline, so nothing is sold before it arrived.
@@ -309,8 +314,8 @@ foreach ($picks as [$daysAgo, $time, $key]) {
     }];
 }
 foreach ($shipments as [$daysAgo, $time, $key]) {
-    $timeline[] = [$daysAgo, $time, static function () use (&$orderIds, $orders, $key): void {
-        $orders->markShipped($orderIds[$key]);
+    $timeline[] = [$daysAgo, $time, static function () use (&$orderIds, $shipping, $key, $userId): void {
+        $shipping->ship($orderIds[$key], $userId);
     }];
 }
 
@@ -324,11 +329,6 @@ printf("Created %d demo products in %d locations.\n", count($productIds), count(
 printf("Created %d demo customers and %d manual orders.\n", count($customerIds), count($orderIds));
 
 // Two deliveries signed like Shopify signs them: one is imported, one names a product that is unknown.
-if ($config->shopifyWebhookSecret === '') {
-    echo "Skipped demo webhooks: SHOPIFY_WEBHOOK_SECRET is empty.\n";
-    exit(0);
-}
-
 $deliveries = [
     ['09:20', 'demo-seed-1', 5001, [
         ['sku' => 'MUG-WHT', 'quantity' => 2, 'price' => '6.50'],
@@ -336,6 +336,10 @@ $deliveries = [
     ]],
     ['09:35', 'demo-seed-2', 5002, [['sku' => 'MUG-RED', 'quantity' => 1, 'price' => '6.50']]],
 ];
+if ($config->shopifyWebhookSecret === '') {
+    echo "Skipped demo webhooks: SHOPIFY_WEBHOOK_SECRET is empty.\n";
+    $deliveries = [];
+}
 foreach ($deliveries as [$time, $webhookId, $shopifyOrderId, $items]) {
     $clock->moveTo(0, $time);
     $body = json_encode([
@@ -359,4 +363,9 @@ foreach ($deliveries as [$time, $webhookId, $shopifyOrderId, $items]) {
     }
 }
 
-echo "Delivered 2 demo webhooks.\n";
+printf("Delivered %d demo webhooks.\n", count($deliveries));
+
+// The tracking is read as of now: the older parcels have arrived, the recent ones are on their way.
+$clock->moveTo(0, '23:59');
+$report = $shipping->syncDue(100);
+printf("Synced %d demo shipments, %d of them delivered.\n", $report->synced, $report->delivered);
