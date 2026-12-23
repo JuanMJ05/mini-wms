@@ -6,14 +6,21 @@ use MiniWms\Core\Clock;
 use MiniWms\Core\Config;
 use MiniWms\Core\Container;
 use MiniWms\Core\Env;
+use MiniWms\Dto\CustomerInput;
 use MiniWms\Dto\LocationInput;
+use MiniWms\Dto\OrderInput;
+use MiniWms\Dto\OrderLineInput;
 use MiniWms\Dto\ProductInput;
 use MiniWms\Enum\Role;
+use MiniWms\Enum\WebhookOutcome;
 use MiniWms\Repository\UserRepository;
 use MiniWms\Service\AuthService;
+use MiniWms\Service\CustomerService;
 use MiniWms\Service\LocationService;
+use MiniWms\Service\OrderService;
 use MiniWms\Service\ProductService;
 use MiniWms\Service\StockService;
+use MiniWms\Service\WebhookService;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 
@@ -84,6 +91,9 @@ foreach ($demoUsers as [$email, $name, $role, $passwordVariable]) {
 $products = $container->get(ProductService::class);
 $locations = $container->get(LocationService::class);
 $stock = $container->get(StockService::class);
+$customers = $container->get(CustomerService::class);
+$orders = $container->get(OrderService::class);
+$webhooks = $container->get(WebhookService::class);
 
 if ($products->list('', null, null)->items !== []) {
     echo "Skipped demo inventory: products already exist.\n";
@@ -183,24 +193,170 @@ $history = [
     [0, '09:15', 'adjust', 'NOTE-A5', -2, 'B-01-01', 'Count correction'],
 ];
 
+// Name, email, phone, street, city, region, postal code, country.
+$demoCustomers = [
+    'outfitters' => ['Example Outfitters', 'orders@outfitters.example.com', '+1 555 0110',
+        '1 Example Street', 'Springfield', 'Illinois', '62701', 'US'],
+    'bakery' => ['Sample Bakery', 'hello@bakery.example.com', '+1 555 0111',
+        '22 Placeholder Avenue', 'Sampleton', 'Oregon', '97000', 'US'],
+    'studio' => ['Placeholder Studio', 'studio@example.com', '+1 555 0112',
+        '3 Demo Lane', 'Testville', 'Vermont', '05000', 'US'],
+    'garden' => ['Demo Garden Center', 'garden@example.com', '+1 555 0113',
+        '400 Fixture Road', 'Mockford', 'Ohio', '43000', 'US'],
+    'books' => ['Test Harbor Books', 'books@example.com', '+1 555 0114',
+        '5 Specimen Quay', 'Port Example', 'Maine', '04000', 'US'],
+    'alex' => ['Alex Sample', 'alex.sample@example.com', '',
+        '6 Illustration Way', 'Springfield', 'Illinois', '62702', 'US'],
+    'jordan' => ['Jordan Placeholder', 'jordan.placeholder@example.com', '',
+        '7 Dummy Court', 'Sampleton', 'Oregon', '97001', 'US'],
+    'robin' => ['Robin Example', 'robin.example@example.com', '',
+        '8 Template Terrace', 'Testville', 'Vermont', '05001', 'US'],
+];
+
+$customerIds = [];
+$clock->moveTo(20, '09:00');
+foreach ($demoCustomers as $key => [$name, $email, $phone, $street, $city, $region, $postalCode, $country]) {
+    $customerIds[$key] = $customers->create(
+        new CustomerInput($name, $email, $phone, $street, '', $city, $region, $postalCode, $country),
+    );
+}
+
+// Days ago, time, order key, customer, quantities by SKU. Picking and shipping name the key.
+// Three orders ask for more than there is (BOX-L, LAMP-DESK, WRAP-500) and stay on hold.
+$sales = [
+    [10, '10:00', 'a', 'outfitters', ['BOTTLE-750' => 6, 'NOTE-A5' => 20]],
+    [9, '11:00', 'b', 'bakery', ['MUG-WHT' => 4, 'TAPE-48' => 6]],
+    [7, '14:00', 'c', 'studio', ['BOX-S' => 100, 'BOX-M' => 50]],
+    [6, '12:00', 'd', 'garden', ['TOTE-NAT' => 5, 'PEN-BLK' => 30]],
+    [5, '13:00', 'e', 'books', ['LABEL-4X6' => 4]],
+    [4, '15:00', 'f', 'alex', ['BOX-L' => 80]],
+    [3, '10:00', 'g', 'outfitters', ['NOTE-A5' => 10, 'PEN-BLK' => 20]],
+    [3, '16:00', 'h', 'jordan', ['MUG-WHT' => 6]],
+    [2, '09:00', 'i', 'bakery', ['LAMP-DESK' => 6]],
+    [2, '16:00', 'j', 'robin', ['BOTTLE-750' => 8, 'TOTE-NAT' => 4]],
+    [1, '11:00', 'k', 'studio', ['BOX-M' => 40, 'TAPE-48' => 10]],
+    [1, '15:00', 'l', 'garden', ['WRAP-500' => 12]],
+    [0, '08:30', 'm', 'books', ['MUG-WHT' => 12]],
+];
+$picks = [
+    [10, '15:00', 'a'],
+    [9, '14:00', 'b'],
+    [6, '09:00', 'c'],
+    [5, '10:00', 'd'],
+    [4, '14:00', 'e'],
+    [2, '11:00', 'g'],
+    [2, '15:00', 'h'],
+    [1, '08:30', 'j'],
+];
+$shipments = [
+    [9, '10:00', 'a'],
+    [8, '16:00', 'b'],
+    [6, '17:00', 'c'],
+    [4, '09:00', 'd'],
+    [3, '09:00', 'e'],
+];
+
+// Stock and sales are replayed as one timeline, so nothing is sold before it arrived.
+/** @var list<array{int, string, Closure(): void}> $timeline */
+$timeline = [];
+
 foreach ($history as $entry) {
     [$daysAgo, $time, $operation, $sku, $quantity, $code] = $entry;
     // The destination of a transfer, or the reason of an adjustment.
     $detail = $entry[6] ?? '';
     $productId = $productIds[$sku] ?? throw new LogicException("Unknown demo SKU {$sku}.");
-    $clock->moveTo($daysAgo, $time);
 
-    match ($operation) {
-        'receive' => $stock->receive($productId, $locationIds[$code], $quantity, $userId),
-        'transfer' => $stock->transfer(
-            $productId,
-            $locationIds[$code],
-            $locationIds[$detail],
-            $quantity,
-            $userId,
-        ),
-        'adjust' => $stock->adjust($productId, $locationIds[$code], $quantity, $detail, $userId),
-    };
+    $timeline[] = [$daysAgo, $time, static function () use (
+        $stock,
+        $locationIds,
+        $userId,
+        $operation,
+        $productId,
+        $quantity,
+        $code,
+        $detail,
+    ): void {
+        match ($operation) {
+            'receive' => $stock->receive($productId, $locationIds[$code], $quantity, $userId),
+            'transfer' => $stock->transfer(
+                $productId,
+                $locationIds[$code],
+                $locationIds[$detail],
+                $quantity,
+                $userId,
+            ),
+            'adjust' => $stock->adjust($productId, $locationIds[$code], $quantity, $detail, $userId),
+        };
+    }];
+}
+
+$orderIds = [];
+foreach ($sales as [$daysAgo, $time, $key, $customer, $quantities]) {
+    $lines = [];
+    foreach ($quantities as $sku => $quantity) {
+        $lines[] = new OrderLineInput($sku, (string) $quantity);
+    }
+    $customerId = $customerIds[$customer] ?? throw new LogicException("Unknown demo customer {$customer}.");
+    $input = new OrderInput((string) $customerId, $lines);
+
+    $timeline[] = [$daysAgo, $time, static function () use (&$orderIds, $orders, $key, $input, $userId): void {
+        $orderIds[$key] = $orders->create($input, $userId)->id;
+    }];
+}
+foreach ($picks as [$daysAgo, $time, $key]) {
+    $timeline[] = [$daysAgo, $time, static function () use (&$orderIds, $orders, $key, $userId): void {
+        $orders->pick($orderIds[$key], $userId);
+    }];
+}
+foreach ($shipments as [$daysAgo, $time, $key]) {
+    $timeline[] = [$daysAgo, $time, static function () use (&$orderIds, $orders, $key): void {
+        $orders->markShipped($orderIds[$key]);
+    }];
+}
+
+usort($timeline, static fn (array $a, array $b): int => [$b[0], $a[1]] <=> [$a[0], $b[1]]);
+foreach ($timeline as [$daysAgo, $time, $action]) {
+    $clock->moveTo($daysAgo, $time);
+    $action();
 }
 
 printf("Created %d demo products in %d locations.\n", count($productIds), count($demoLocations));
+printf("Created %d demo customers and %d manual orders.\n", count($customerIds), count($orderIds));
+
+// Two deliveries signed like Shopify signs them: one is imported, one names a product that is unknown.
+if ($config->shopifyWebhookSecret === '') {
+    echo "Skipped demo webhooks: SHOPIFY_WEBHOOK_SECRET is empty.\n";
+    exit(0);
+}
+
+$deliveries = [
+    ['09:20', 'demo-seed-1', 5001, [
+        ['sku' => 'MUG-WHT', 'quantity' => 2, 'price' => '6.50'],
+        ['sku' => 'NOTE-A5', 'quantity' => 3, 'price' => '3.25'],
+    ]],
+    ['09:35', 'demo-seed-2', 5002, [['sku' => 'MUG-RED', 'quantity' => 1, 'price' => '6.50']]],
+];
+foreach ($deliveries as [$time, $webhookId, $shopifyOrderId, $items]) {
+    $clock->moveTo(0, $time);
+    $body = json_encode([
+        'id' => $shopifyOrderId,
+        'customer' => ['id' => 9001, 'first_name' => 'Casey', 'last_name' => 'Sample'],
+        'email' => 'casey.sample@example.com',
+        'shipping_address' => [
+            'name' => 'Casey Sample',
+            'address1' => '9 Example Street',
+            'city' => 'Springfield',
+            'province' => 'Illinois',
+            'zip' => '62703',
+            'country_code' => 'US',
+        ],
+        'line_items' => $items,
+    ], JSON_THROW_ON_ERROR);
+    $signature = base64_encode(hash_hmac('sha256', $body, $config->shopifyWebhookSecret, true));
+    $outcome = $webhooks->handle($body, $signature, $webhookId, 'orders/create', 'demo-shop.example');
+    if ($outcome !== WebhookOutcome::Accepted) {
+        throw new LogicException('A demo webhook was not accepted.');
+    }
+}
+
+echo "Delivered 2 demo webhooks.\n";
