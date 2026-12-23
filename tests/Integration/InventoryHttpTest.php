@@ -73,6 +73,34 @@ final class InventoryHttpTest extends DatabaseTestCase
     }
 
     #[Test]
+    public function asksToTryAgainWhenAStockActionCannotGetItsLock(): void
+    {
+        $product = $this->container->get(ProductService::class)
+            ->create(new ProductInput('BUSY-1', '', 'Busy', '1.00', '0'));
+        $from = $this->container->get(LocationService::class)->create(new LocationInput('B-01', ''));
+        $to = $this->container->get(LocationService::class)->create(new LocationInput('B-02', ''));
+        $this->container->get(StockService::class)->receive($product, $from, 5, null);
+        $this->signIn(Role::Admin);
+        $location = (string) $from;
+        $actions = [
+            'receive' => ['location_id' => $location, 'quantity' => '1'],
+            'transfer' => ['from_location_id' => $location, 'to_location_id' => (string) $to, 'quantity' => '1'],
+            'adjust' => ['location_id' => $location, 'delta' => '1', 'reason' => 'count'],
+        ];
+
+        foreach ($actions as $action => $form) {
+            $holder = $this->holding('SELECT * FROM stock FOR UPDATE');
+            $response = $this->withoutLockWait(
+                fn (): Response => $this->post('/inventory/' . $action, ['product_code' => 'BUSY-1', ...$form]),
+            );
+            $holder->connection()->rollback();
+
+            self::assertSame(409, $response->status, $action);
+            self::assertStringContainsString('Please try again.', $response->body, $action);
+        }
+    }
+
+    #[Test]
     public function keepsAdminActionsAwayFromClerks(): void
     {
         $this->signIn(Role::Clerk);

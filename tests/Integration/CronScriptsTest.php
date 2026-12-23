@@ -68,6 +68,74 @@ final class CronScriptsTest extends ShipmentTestCase
         self::assertSame(2, $this->runScript('low-stock-report.php', ['--format=xml'])[0]);
     }
 
+    #[Test]
+    public function theCsvReportKeepsAFormulaAsText(): void
+    {
+        $this->product('=1+1', 5, '@SUM(A1)');
+
+        self::assertSame(
+            "sku,name,available,threshold\n'=1+1,'@SUM(A1),0,5\n",
+            $this->runScript('low-stock-report.php', ['--format=csv'])[1],
+        );
+    }
+
+    #[Test]
+    public function aCarrierThatDoesNotKnowAParcelIsNotAScriptError(): void
+    {
+        $this->shipmentService()->ship($this->pickedOrder(), null);
+        $this->db->execute('DELETE FROM carrier_parcels');
+        $this->db->execute("UPDATE shipments SET next_sync_at = '2000-01-01 00:00:00'");
+
+        self::assertSame(
+            [0, "Tracking sync: 0 synced, 0 delivered, 1 failed.\n", ''],
+            $this->runScript('sync-tracking.php'),
+        );
+    }
+
+    #[Test]
+    public function aSyncThatTheDatabaseStopsIsReportedOnStderr(): void
+    {
+        $this->clock->set(gmdate('Y-m-d H:i:s', time() - 3 * 86400));
+        $orderId = $this->pickedOrder();
+        $this->shipmentService()->ship($orderId, null);
+
+        $result = $this->whileRefusing(
+            'INSERT ON shipment_events',
+            fn (): array => $this->runScript('sync-tracking.php'),
+        );
+
+        self::assertSame([
+            1,
+            "Tracking sync: 0 synced, 0 delivered, 0 failed.\n",
+            "Tracking sync failed for 1 shipments, see storage/logs/app.log.\n",
+        ], $result);
+        self::assertSame(1, $this->shipmentService()->forOrder($orderId)?->shipment->syncAttempts);
+    }
+
+    #[Test]
+    public function aReservationThatTheDatabaseStopsIsReportedOnStderr(): void
+    {
+        $id = $this->order(['MUG-1' => 1001]);
+        $this->stock->receive(
+            $this->products->findByCode('MUG-1')->id ?? 0,
+            $this->locations->all()[0]->id,
+            1,
+            null,
+        );
+
+        $result = $this->whileRefusing(
+            'INSERT ON order_allocations',
+            fn (): array => $this->runScript('retry-on-hold.php'),
+        );
+
+        self::assertSame([
+            1,
+            "Orders on hold reserved: 0.\n",
+            "Retry of orders on hold failed for 1 orders, see storage/logs/app.log.\n",
+        ], $result);
+        self::assertSame(OrderStatus::OnHold, $this->orderStatus($id));
+    }
+
     /** @return array<string, array{string, string}> */
     public static function lockedScripts(): array
     {
@@ -110,6 +178,26 @@ final class CronScriptsTest extends ShipmentTestCase
         self::assertSame(1, $exit);
         self::assertSame('', $output);
         self::assertStringEndsWith("failed: database error 2002\n", $errors);
+    }
+
+    /**
+     * Runs $fn while the database refuses the given write, as a failing one would.
+     *
+     * @template T
+     * @param callable(): T $fn
+     * @return T
+     */
+    private function whileRefusing(string $write, callable $fn): mixed
+    {
+        $this->db->connection()->query(
+            'CREATE OR REPLACE TRIGGER refuse_write BEFORE ' . $write
+            . " FOR EACH ROW SIGNAL SQLSTATE '45000'"
+        );
+        try {
+            return $fn();
+        } finally {
+            $this->db->connection()->query('DROP TRIGGER IF EXISTS refuse_write');
+        }
     }
 
     /**

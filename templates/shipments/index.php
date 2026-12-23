@@ -6,6 +6,7 @@ use MiniWms\Enum\ShipmentStatus;
 
 /**
  * @var MiniWms\Enum\ShipmentStatus|null $status
+ * @var bool $attention
  * @var list<MiniWms\Dto\Shipment> $shipments
  * @var array{previous: ?string, next: ?string} $pageLinks
  */
@@ -20,13 +21,16 @@ use MiniWms\Enum\ShipmentStatus;
 
 <nav aria-label="Filter by status">
     <ul class="tabs">
-        <li><a href="/shipments"<?= $status === null ? ' aria-current="page"' : '' ?>>All</a></li>
+        <li><a href="/shipments"<?= $status === null && !$attention ? ' aria-current="page"' : '' ?>>All</a></li>
         <?php foreach (ShipmentStatus::cases() as $state) : ?>
             <li>
                 <a href="/shipments?status=<?= e($state->value) ?>"<?= $status === $state
                     ? ' aria-current="page"' : '' ?>><?= e($state->label()) ?></a>
             </li>
         <?php endforeach; ?>
+        <li>
+            <a href="/shipments?attention=1"<?= $attention ? ' aria-current="page"' : '' ?>>Needs attention</a>
+        </li>
     </ul>
 </nav>
 
@@ -72,7 +76,7 @@ use MiniWms\Enum\ShipmentStatus;
             <?php if ($shipments === []) : ?>
                 <tr>
                     <td class="table__empty" colspan="7">
-                        <?= $status === null ? 'No shipments yet.' : 'No shipments in this state.' ?></td>
+                        <?= $status === null && !$attention ? 'No shipments yet.' : 'No shipments in this state.' ?></td>
                 </tr>
             <?php endif; ?>
         </tbody>

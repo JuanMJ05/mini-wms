@@ -24,7 +24,9 @@ final class LockFile
         if (!is_dir($directory)) {
             @mkdir($directory, 0775, true);
         }
-        $handle = @fopen($path, 'c');
+        // A lock file made by another user, root through "docker compose exec" for example, cannot
+        // be opened for writing, but reading is enough to lock it.
+        $handle = @fopen($path, 'c') ?: @fopen($path, 'r');
         if ($handle === false) {
             throw new RuntimeException('Cannot open the lock file ' . $path);
         }

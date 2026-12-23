@@ -24,7 +24,7 @@ try {
 
     /** @var Closure(Config): Container $buildContainer */
     $buildContainer = require dirname(__DIR__) . '/config/container.php';
-    $reserved = $buildContainer($config)->get(OrderService::class)->retryOnHold();
+    $report = $buildContainer($config)->get(OrderService::class)->retryOnHold();
 } catch (Throwable $e) {
     // Driver messages can name the user and host, so only the code is shown for them.
     $reason = $e instanceof mysqli_sql_exception ? 'database error ' . $e->getCode() : $e->getMessage();
@@ -32,4 +32,9 @@ try {
     exit(1);
 }
 
-printf("Orders on hold reserved: %d.\n", $reserved);
+printf("Orders on hold reserved: %d.\n", $report->reserved);
+// Cron mails what is written here.
+if ($report->failed > 0) {
+    fprintf(STDERR, "Retry of orders on hold failed for %d orders, see storage/logs/app.log.\n", $report->failed);
+    exit(1);
+}

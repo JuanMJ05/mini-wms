@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace MiniWms\Controller;
 
-use MiniWms\Core\Database;
 use MiniWms\Core\Logger;
 use MiniWms\Core\Request;
 use MiniWms\Core\Response;
@@ -32,12 +31,14 @@ final class ShipmentController
     public function index(Request $request): Response
     {
         $status = ShipmentStatus::tryFrom($request->query('status'));
-        $page = $this->shipments->list($status, $request->query('after'), $request->query('before'));
-        $filters = ['status' => $status === null ? '' : $status->value];
+        $attention = $request->query('attention') === '1';
+        $page = $this->shipments->list($status, $request->query('after'), $request->query('before'), $attention);
+        $filters = ['status' => $status === null ? '' : $status->value, 'attention' => $attention ? '1' : ''];
 
         return Response::html($this->view->render('shipments/index', [
             'title' => 'Shipments',
             'status' => $status,
+            'attention' => $attention,
             'shipments' => $page->items,
             'pageLinks' => PageLinks::for($page, '/shipments', $filters),
         ]));
@@ -55,8 +56,11 @@ final class ShipmentController
             $this->session->flash('error', implode(' ', $exception->errors()));
         } catch (CarrierUnavailableException) {
             $this->session->flash('error', 'The carrier is unavailable. The order is still picked, try again later.');
-        } catch (CarrierRejectedException) {
-            $this->session->flash('error', 'The carrier rejected the shipment. The order is still picked.');
+        } catch (CarrierRejectedException $exception) {
+            $this->session->flash('error', sprintf(
+                'The carrier rejected the shipment. %s The order is still picked.',
+                $exception->getMessage(),
+            ));
         } catch (mysqli_sql_exception $e) {
             $this->tryAgain($e, $orderId);
         }
@@ -83,13 +87,9 @@ final class ShipmentController
         return Response::redirect('/orders/' . $shipment->orderId);
     }
 
-    /** For a lock the database gave up on. Any other database error stays an error. */
     private function tryAgain(mysqli_sql_exception $e, ?int $orderId): void
     {
-        if (!Database::isLockFailure($e)) {
-            throw $e;
-        }
-        $this->logger->error('Shipping action gave up on a lock', ['order' => $orderId, 'code' => $e->getCode()]);
+        LockFailure::log($e, $this->logger, 'Shipping action gave up on a lock', ['order' => $orderId]);
         $this->session->flash('error', 'Someone else is working on this record. Please try again.');
     }
 }

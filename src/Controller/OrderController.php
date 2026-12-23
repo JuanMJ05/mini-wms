@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace MiniWms\Controller;
 
-use MiniWms\Core\Database;
 use MiniWms\Core\Logger;
 use MiniWms\Core\Request;
 use MiniWms\Core\Response;
@@ -159,7 +158,7 @@ final class OrderController
 
     public function retryOnHold(Request $request): Response
     {
-        $reserved = $this->orders->retryOnHold();
+        $reserved = $this->orders->retryOnHold()->reserved;
         $this->session->flash(
             $reserved === 0 ? 'info' : 'success',
             match ($reserved) {
@@ -172,13 +171,9 @@ final class OrderController
         return Response::redirect('/orders');
     }
 
-    /** For a lock the database gave up on. Any other database error stays an error. */
     private function tryAgain(mysqli_sql_exception $e, int $id): void
     {
-        if (!Database::isLockFailure($e)) {
-            throw $e;
-        }
-        $this->logger->error('Order action gave up on a lock', ['order' => $id, 'code' => $e->getCode()]);
+        LockFailure::log($e, $this->logger, 'Order action gave up on a lock', ['order' => $id]);
         $this->session->flash('error', 'Someone else is working on this order. Please try again.');
     }
 

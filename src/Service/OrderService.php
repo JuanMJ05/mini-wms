@@ -22,6 +22,7 @@ use MiniWms\Dto\OrderLineInput;
 use MiniWms\Dto\Page;
 use MiniWms\Dto\Product;
 use MiniWms\Dto\ReservationResult;
+use MiniWms\Dto\RetryReport;
 use MiniWms\Dto\ShopifyOrder;
 use MiniWms\Dto\Shortage;
 use MiniWms\Dto\StockQuantity;
@@ -253,25 +254,28 @@ final class OrderService
      * Tries every order on hold, oldest first. Call it after stock arrives. An order that fails with
      * a database error stays on hold and does not stop the others.
      *
-     * @return int number of orders reserved
      */
-    public function retryOnHold(): int
+    public function retryOnHold(): RetryReport
     {
         $reserved = 0;
+        $failed = 0;
         $after = 0;
         do {
             // Read in batches by id, so orders that stay short do not hide the newer ones.
             $ids = $this->orders->idsByStatus(OrderStatus::OnHold, $after, $this->retryBatchSize);
             foreach ($ids as $id) {
-                $reserved += $this->reserveWaiting($id) ? 1 : 0;
+                $done = $this->reserveWaiting($id);
+                $reserved += $done === true ? 1 : 0;
+                $failed += $done === null ? 1 : 0;
                 $after = $id;
             }
         } while (count($ids) === $this->retryBatchSize);
 
-        return $reserved;
+        return new RetryReport($reserved, $failed);
     }
 
-    private function reserveWaiting(int $id): bool
+    /** @return bool|null null when a database error stopped the try */
+    private function reserveWaiting(int $id): ?bool
     {
         try {
             return $this->reserve($id)->reserved;
@@ -281,7 +285,7 @@ final class OrderService
         } catch (mysqli_sql_exception $e) {
             $this->logger->error('Reservation of a waiting order failed', ['order' => $id, 'code' => $e->getCode()]);
 
-            return false;
+            return null;
         }
     }
 
@@ -300,13 +304,17 @@ final class OrderService
         }));
     }
 
-    /** No stock change: it left the warehouse when the order was picked. */
-    public function markShipped(int $id, ?DateTimeImmutable $at = null): void
+    /**
+     * Runs inside the transaction that saves the shipment, so no order is shipped without one.
+     * No stock change: it left the warehouse when the order was picked.
+     */
+    public function markShipped(int $id, DateTimeImmutable $at): void
     {
-        $this->db->retryOnDeadlock(fn () => $this->db->transaction(function () use ($id, $at): void {
-            $this->lockFor($id, OrderStatus::Shipped, 'Only picked orders can be shipped.');
-            $this->orders->setStatus($id, OrderStatus::Shipped, $at ?? $this->clock->now());
-        }));
+        if (!$this->db->inTransaction()) {
+            throw new LogicException('An order is marked shipped inside the transaction that saves its shipment.');
+        }
+        $this->lockFor($id, OrderStatus::Shipped, 'Only picked orders can be shipped.');
+        $this->orders->setStatus($id, OrderStatus::Shipped, $at);
     }
 
     /** Locks the order and returns its status, if it can move to $next. */

@@ -216,8 +216,10 @@ final class OrderServiceTest extends OrderTestCase
         if ($from === OrderStatus::Picked || $from === OrderStatus::Shipped) {
             $this->orders->pick($id, null);
         }
+        // What ShipmentService does when it saves a shipment.
+        $ship = fn () => $this->db->transaction(fn () => $this->orders->markShipped($id, $this->clock->now()));
         if ($from === OrderStatus::Shipped) {
-            $this->orders->markShipped($id);
+            $ship();
         }
         if ($from === OrderStatus::New) {
             // Creation reserves at once, so an order stays "new" only if that step never ran.
@@ -226,7 +228,7 @@ final class OrderServiceTest extends OrderTestCase
         $run = fn () => match ($action) {
             'reserve' => $this->orders->reserve($id),
             'pick' => $this->orders->pick($id, null),
-            default => $this->orders->markShipped($id),
+            default => $ship(),
         };
 
         if ($to !== null) {

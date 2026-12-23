@@ -19,6 +19,7 @@ use MiniWms\Support\Chart\MeterChart;
  * @var list<MiniWms\Dto\MovementRecord> $recent
  * @var array<string, int> $orderCounts
  * @var int $pendingCount
+ * @var int $attentionCount
  * @var list<MiniWms\Dto\Shipment> $pendingShipments
  */
 
@@ -74,6 +75,9 @@ use MiniWms\Support\Chart\MeterChart;
     <div class="section__header">
         <h2 id="pending-title">Pending shipments
             <span class="muted" data-total="pending"><?= e($pendingCount) ?></span></h2>
+        <?php if ($attentionCount > 0) : ?>
+            <a class="tag tag--low" href="/shipments?attention=1">Needs attention: <?= e($attentionCount) ?></a>
+        <?php endif; ?>
         <a href="/shipments">All shipments</a>
     </div>
     <?php if ($pendingShipments === []) : ?>

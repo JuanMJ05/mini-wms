@@ -53,6 +53,16 @@ final class LockFileTest extends TestCase
         self::assertNotNull(LockFile::acquire($this->path));
     }
 
+    /** As root this passes either way; it matters for any other user. */
+    #[Test]
+    public function locksAFileItMayOnlyRead(): void
+    {
+        touch($this->path);
+        chmod($this->path, 0444);
+
+        self::assertNotNull(LockFile::acquire($this->path));
+    }
+
     /** @return array{resource, array<int, resource>, string|false} process, pipes and its answer */
     private function holder(): array
     {

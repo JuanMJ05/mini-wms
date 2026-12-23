@@ -4,7 +4,13 @@ declare(strict_types=1);
 
 namespace MiniWms\Tests\Integration;
 
+use Closure;
+use DateTimeImmutable;
+use DateTimeZone;
+use LogicException;
 use MiniWms\Carrier\CarrierInterface;
+use MiniWms\Core\Database;
+use MiniWms\Dto\Address;
 use MiniWms\Dto\Shipment;
 use MiniWms\Dto\ShipmentRequest;
 use MiniWms\Dto\TrackingEvent;
@@ -15,6 +21,7 @@ use MiniWms\Exception\CarrierUnavailableException;
 use MiniWms\Exception\NotFoundException;
 use MiniWms\Exception\ValidationException;
 use MiniWms\Service\ShipmentService;
+use MiniWms\Tests\Support\ScriptedCarrier;
 use mysqli_sql_exception;
 use PHPUnit\Framework\Attributes\Test;
 use RuntimeException;
@@ -45,11 +52,7 @@ final class ShipmentServiceTest extends ShipmentTestCase
     {
         $reserved = $this->order(['MUG-1' => 1]);
         $onHold = $this->order(['MUG-1' => 5000]);
-        // Shipped without a shipment, as older data could be.
-        $shipped = $this->pickedOrder();
-        $this->orders->markShipped($shipped);
-
-        foreach ([$reserved, $onHold, $shipped] as $id) {
+        foreach ([$reserved, $onHold] as $id) {
             $this->assertInvalid(fn () => $this->shipmentService()->ship($id, null), 'status');
         }
         self::assertSame(0, $this->rows('shipments'));
@@ -166,7 +169,12 @@ final class ShipmentServiceTest extends ShipmentTestCase
         self::assertTrue($shipment->needsAttention());
         self::assertSame('The carrier was unavailable.', $shipment->lastError);
         $this->clock->advance('+30 days');
-        self::assertEquals([0, 0, 0], array_values((array) $service->syncDue(10)));
+        self::assertEquals([0, 0, 0, 0], array_values((array) $service->syncDue(10)));
+
+        // A failed sync by hand does not count past the last attempt or schedule another.
+        $shipment = $service->sync($id);
+        self::assertSame(ShipmentService::MAX_ATTEMPTS, $shipment->syncAttempts);
+        self::assertNull($shipment->nextSyncAt);
 
         $shipment = $up->sync($id);
         self::assertSame(0, $shipment->syncAttempts);
@@ -223,40 +231,243 @@ final class ShipmentServiceTest extends ShipmentTestCase
     #[Test]
     public function anUnexpectedErrorInOneShipmentDoesNotStopTheOthers(): void
     {
-        $carrier = new class ($this->carrier()) implements CarrierInterface {
-            public string $broken = '';
-
-            public function __construct(private readonly CarrierInterface $inner)
-            {
-            }
-
-            public function code(): string
-            {
-                return $this->inner->code();
-            }
-
-            public function createShipment(ShipmentRequest $request): string
-            {
-                return $this->inner->createShipment($request);
-            }
-
-            public function track(string $trackingNumber): TrackingReport
-            {
-                if ($trackingNumber === $this->broken) {
-                    throw new RuntimeException('Unexpected answer.');
-                }
-
-                return $this->inner->track($trackingNumber);
-            }
-        };
+        $carrier = $this->scriptedCarrier();
         $service = $this->shipmentService($carrier);
-        $carrier->broken = $service->ship($this->pickedOrder(), null)->trackingNumber;
+        $broken = $service->ship($this->pickedOrder(), null)->trackingNumber;
         $service->ship($this->pickedOrder(), null);
+        $carrier->onTrack = self::breaking([$broken]);
 
         $report = $service->syncDue(10);
 
-        self::assertSame([1, 1], [$report->synced, $report->failed]);
+        self::assertSame([1, 0, 1], [$report->synced, $report->failed, $report->errors]);
         self::assertStringContainsString('RuntimeException', (string) file_get_contents($this->logFile));
+    }
+
+    #[Test]
+    public function shipmentsThatKeepThrowingBackOffAndDoNotStarveTheOthers(): void
+    {
+        $carrier = $this->scriptedCarrier();
+        $service = $this->shipmentService($carrier);
+        $first = $service->ship($this->pickedOrder(), null);
+        $second = $service->ship($this->pickedOrder(), null);
+        $healthy = $service->ship($this->pickedOrder(), null);
+        $carrier->onTrack = self::breaking([$first->trackingNumber, $second->trackingNumber]);
+
+        self::assertSame(2, $service->syncDue(2)->errors);
+        self::assertSame(1, $service->syncDue(2)->synced);
+        self::assertNotNull($this->find($healthy->id)->lastSyncedAt);
+        $broken = $this->find($first->id);
+        self::assertSame([1, 'Unexpected error.'], [$broken->syncAttempts, $broken->lastError]);
+        self::assertSame('12:05', $broken->nextSyncAt?->format('H:i'));
+
+        for ($i = 1; $i < ShipmentService::MAX_ATTEMPTS; $i++) {
+            $this->clock->advance('+7 hours');
+            $service->syncDue(10);
+        }
+        self::assertTrue($this->find($first->id)->needsAttention());
+        self::assertTrue($this->find($second->id)->needsAttention());
+        self::assertSame(2, $service->countNeedingAttention());
+        self::assertSame(
+            [$second->trackingNumber, $first->trackingNumber],
+            array_column($service->list(null, null, null, true)->items, 'trackingNumber'),
+        );
+    }
+
+    #[Test]
+    public function syncsTheShipmentThatHasWaitedLongestFirst(): void
+    {
+        $service = $this->shipmentService();
+        $first = $service->ship($this->pickedOrder(), null);
+        $second = $service->ship($this->pickedOrder(), null);
+        $third = $service->ship($this->pickedOrder(), null);
+        foreach ([$second, $third, $first] as $shipment) {
+            $service->sync($shipment->id);
+            $this->clock->advance('+1 minute');
+        }
+        $this->clock->advance('+1 hour');
+
+        self::assertSame(2, $service->syncDue(2)->synced);
+
+        $now = $this->clock->now()->format('H:i');
+        self::assertSame($now, $this->find($second->id)->lastSyncedAt?->format('H:i'));
+        self::assertSame($now, $this->find($third->id)->lastSyncedAt?->format('H:i'));
+        self::assertNotSame($now, $this->find($first->id)->lastSyncedAt?->format('H:i'));
+    }
+
+    #[Test]
+    public function theCarrierIsNeverCalledInsideATransaction(): void
+    {
+        $carrier = $this->scriptedCarrier();
+        $inTransaction = [];
+        $record = function () use (&$inTransaction): void {
+            $inTransaction[] = $this->db->inTransaction();
+        };
+        $carrier->onCreate = $record;
+        $carrier->onTrack = static function () use ($record): ?TrackingReport {
+            $record();
+
+            return null;
+        };
+        $service = $this->shipmentService($carrier);
+
+        $service->sync($service->ship($this->pickedOrder(), null)->id);
+
+        self::assertSame([false, false], $inTransaction);
+    }
+
+    #[Test]
+    public function deliveredIsFinalAndKeepsItsFirstTime(): void
+    {
+        $carrier = $this->scriptedCarrier();
+        $service = $this->shipmentService($carrier);
+        $id = $service->ship($this->pickedOrder(), null)->id;
+        $this->clock->advance('+3 days');
+        // The event says delivered even though the summary of the same answer does not.
+        $carrier->onTrack = fn (): TrackingReport => new TrackingReport(
+            ShipmentStatus::InTransit,
+            [$this->event(ShipmentStatus::Delivered, '2026-01-17 09:00')],
+        );
+        $shipment = $service->sync($id);
+        self::assertSame(ShipmentStatus::Delivered, $shipment->status);
+        self::assertNull($shipment->nextSyncAt);
+
+        foreach (
+            [
+                new TrackingReport(ShipmentStatus::InTransit, []),
+                new TrackingReport(ShipmentStatus::Delivered, []),
+                new TrackingReport(
+                    ShipmentStatus::Delivered,
+                    [$this->event(ShipmentStatus::Delivered, '2026-01-18 10:00')],
+                ),
+            ] as $later
+        ) {
+            $this->clock->advance('+1 hour');
+            $carrier->onTrack = static fn (): TrackingReport => $later;
+            $shipment = $service->sync($id);
+
+            self::assertSame(ShipmentStatus::Delivered, $shipment->status);
+            self::assertSame('2026-01-17 09:00', $shipment->deliveredAt?->format('Y-m-d H:i'));
+            self::assertNull($shipment->nextSyncAt);
+        }
+    }
+
+    #[Test]
+    public function aFailureAfterDeliveryIsNotRecorded(): void
+    {
+        $service = $this->shipmentService();
+        $id = $service->ship($this->pickedOrder(), null)->id;
+        $this->clock->advance('+3 days');
+        $service->sync($id);
+
+        $shipment = $this->shipmentService($this->carrier(static fn (): bool => true))->sync($id);
+
+        self::assertNull($shipment->lastError);
+        self::assertSame(0, $shipment->syncAttempts);
+        self::assertNull($shipment->nextSyncAt);
+    }
+
+    #[Test]
+    public function theStatusNeverMovesBackwards(): void
+    {
+        $carrier = $this->scriptedCarrier();
+        $service = $this->shipmentService($carrier);
+        $id = $service->ship($this->pickedOrder(), null)->id;
+        $this->clock->advance('+45 hours');
+        self::assertSame(ShipmentStatus::OutForDelivery, $service->sync($id)->status);
+
+        $this->clock->advance('+1 hour');
+        $carrier->onTrack = static fn (): TrackingReport => new TrackingReport(ShipmentStatus::InTransit, []);
+
+        self::assertSame(ShipmentStatus::OutForDelivery, $service->sync($id)->status);
+    }
+
+    #[Test]
+    public function anAnswerAskedForBeforeTheStoredOneIsDropped(): void
+    {
+        $carrier = $this->scriptedCarrier();
+        $service = $this->shipmentService($carrier);
+        $id = $service->ship($this->pickedOrder(), null)->id;
+        $this->clock->advance('+5 hours');
+        // While the first call waits for the carrier, another sync asks later and stores first.
+        $carrier->onTrack = function () use ($carrier, $service, $id): TrackingReport {
+            $carrier->onTrack = null;
+            $this->clock->advance('+1 minute');
+            $service->sync($id);
+
+            return new TrackingReport(
+                ShipmentStatus::OutForDelivery,
+                [$this->event(ShipmentStatus::OutForDelivery, '2026-01-15 16:00')],
+            );
+        };
+
+        $shipment = $service->sync($id);
+
+        self::assertSame(ShipmentStatus::InTransit, $shipment->status);
+        self::assertSame('17:01', $shipment->lastSyncedAt?->format('H:i'));
+        self::assertSame(2, $this->rows('shipment_events'));
+    }
+
+    #[Test]
+    public function aFailureWaitsForADeliveryBeingSavedElsewhere(): void
+    {
+        $service = $this->shipmentService($this->carrier(static fn (): bool => false));
+        $id = $service->ship($this->pickedOrder(), null)->id;
+        $holder = $this->deliveringElsewhere($id);
+
+        $shipment = $this->shipmentService($this->carrier(static fn (): bool => true))->sync($id);
+        $holder->connection()->reap_async_query();
+
+        self::assertNull($shipment->lastError);
+        self::assertNull($shipment->nextSyncAt);
+    }
+
+    #[Test]
+    public function anAnswerWaitsForADeliveryBeingSavedElsewhere(): void
+    {
+        $service = $this->shipmentService();
+        $id = $service->ship($this->pickedOrder(), null)->id;
+        $holder = $this->deliveringElsewhere($id);
+
+        $shipment = $service->sync($id);
+        $holder->connection()->reap_async_query();
+
+        self::assertSame(ShipmentStatus::Delivered, $shipment->status);
+        self::assertNull($shipment->nextSyncAt);
+    }
+
+    #[Test]
+    public function nothingIsDatedBeforeTheShipmentExists(): void
+    {
+        $orderId = $this->pickedOrder();
+        // The carrier registered the parcel, but saving the shipment failed at the time.
+        $this->carrier()->createShipment(new ShipmentRequest(
+            $this->orders->get($orderId)->order->number,
+            'Sample Customer',
+            new Address('1 Example Street', null, null, null, null, null),
+            1,
+        ));
+        $this->clock->advance('+3 days');
+        $service = $this->shipmentService();
+        $shipment = $service->sync($service->ship($orderId, null)->id);
+
+        self::assertEquals($shipment->createdAt, $shipment->deliveredAt);
+        foreach ($service->forOrder($orderId)->events ?? [] as $event) {
+            self::assertEquals($shipment->createdAt, $event->occurredAt);
+        }
+        self::assertSame(4, $this->rows('shipment_events'));
+    }
+
+    #[Test]
+    public function anOrderCanOnlyBeMarkedShippedInsideATransaction(): void
+    {
+        $id = $this->pickedOrder();
+
+        try {
+            $this->orders->markShipped($id, $this->clock->now());
+            self::fail('There is no transaction.');
+        } catch (LogicException) {
+            self::assertSame(OrderStatus::Picked, $this->orderStatus($id));
+        }
     }
 
     #[Test]
@@ -290,6 +501,39 @@ final class ShipmentServiceTest extends ShipmentTestCase
             array_column($service->list(ShipmentStatus::Delivered, null, null)->items, 'trackingNumber'),
         );
         self::assertNull($service->forOrder(999999));
+    }
+
+    /** Another connection marks the shipment delivered and commits a second from now. */
+    private function deliveringElsewhere(int $id): Database
+    {
+        $holder = $this->holding(
+            "UPDATE shipments SET status = 'delivered', delivered_at = '2026-01-15 12:00:00', next_sync_at = NULL
+              WHERE id = " . $id
+        );
+        $this->commitLater($holder);
+
+        return $holder;
+    }
+
+    private function event(ShipmentStatus $status, string $at): TrackingEvent
+    {
+        return new TrackingEvent($status, $status->label(), new DateTimeImmutable($at, new DateTimeZone('UTC')));
+    }
+
+    /**
+     * @param list<string> $numbers tracking numbers whose reading fails in an unforeseen way
+     * @return Closure(string): ?TrackingReport
+     */
+    private static function breaking(array $numbers): Closure
+    {
+        return static fn (string $number): ?TrackingReport => in_array($number, $numbers, true)
+            ? throw new RuntimeException('Unexpected answer.')
+            : null;
+    }
+
+    private function scriptedCarrier(): ScriptedCarrier
+    {
+        return new ScriptedCarrier($this->carrier());
     }
 
     private function find(int $id): Shipment

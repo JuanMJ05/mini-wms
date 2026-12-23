@@ -42,6 +42,7 @@ final class DashboardController
             'orderCounts' => $this->orders->countByStatus(),
             'pendingCount' => $this->shipments->countPending(),
             'pendingShipments' => $this->shipments->pending(self::PENDING_SHIPMENTS),
+            'attentionCount' => $this->shipments->countNeedingAttention(),
             'activeProducts' => $this->products->countActive(),
             'activeLocations' => $this->locations->countActive(),
             'unitsOnHand' => array_sum(array_map(static fn (LocationTotals $row): int => $row->units, $totals)),

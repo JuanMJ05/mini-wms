@@ -36,3 +36,8 @@ try {
 }
 
 printf("Tracking sync: %d synced, %d delivered, %d failed.\n", $report->synced, $report->delivered, $report->failed);
+// A carrier that is down is normal and retried later. Anything else is for a person: cron mails it.
+if ($report->errors > 0) {
+    fprintf(STDERR, "Tracking sync failed for %d shipments, see storage/logs/app.log.\n", $report->errors);
+    exit(1);
+}

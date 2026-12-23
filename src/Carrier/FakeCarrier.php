@@ -50,6 +50,9 @@ final class FakeCarrier implements CarrierInterface
         if ($request->recipientName === '' || $request->units < 1) {
             throw new CarrierRejectedException('A shipment needs a recipient and at least one unit.');
         }
+        if ($request->address->isEmpty()) {
+            throw new CarrierRejectedException('The order has no shipping address.');
+        }
 
         $trackingNumber = 'SIM' . strtoupper(substr(hash('sha256', $request->reference), 0, 12));
         $this->parcels->register($trackingNumber, $this->clock->now());

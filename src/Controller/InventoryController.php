@@ -228,7 +228,7 @@ final class InventoryController
     private function reserveWaitingOrders(): string
     {
         try {
-            $reserved = $this->orders->retryOnHold();
+            $reserved = $this->orders->retryOnHold()->reserved;
         } catch (mysqli_sql_exception $e) {
             $this->logger->error('Retrying orders on hold failed', ['code' => $e->getCode()]);
 
@@ -259,6 +259,11 @@ final class InventoryController
             return $this->form($form, $values, $errors, null, 422);
         } catch (InsufficientStockException $exception) {
             return $this->form($form, $values, [], $exception->getMessage(), 422);
+        } catch (mysqli_sql_exception $e) {
+            LockFailure::log($e, $this->logger, 'Stock action gave up on a lock', ['product' => $product->id]);
+            $busy = 'Someone else is working on this stock. Please try again.';
+
+            return $this->form($form, $values, [], $busy, 409);
         }
 
         $this->session->flash('success', $message);

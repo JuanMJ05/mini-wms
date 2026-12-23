@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MiniWms\Tests\Integration;
 
+use MiniWms\Dto\RetryReport;
 use MiniWms\Dto\Shortage;
 use MiniWms\Enum\MovementType;
 use MiniWms\Enum\OrderStatus;
@@ -116,11 +117,11 @@ final class ReservationTest extends OrderTestCase
         $large = $this->order(['MUG-1' => 8]);
         $older = $this->order(['MUG-1' => 3]);
         $newer = $this->order(['MUG-1' => 3]);
-        self::assertSame(0, $this->orders->retryOnHold());
+        self::assertSame(0, $this->orders->retryOnHold()->reserved);
 
         $this->stock->receive($this->mug, $this->first, 5, null);
 
-        self::assertSame(1, $this->orders->retryOnHold());
+        self::assertSame(1, $this->orders->retryOnHold()->reserved);
         self::assertSame(OrderStatus::OnHold, $this->orderStatus($large));
         self::assertSame(OrderStatus::Reserved, $this->orderStatus($older));
         self::assertSame(OrderStatus::OnHold, $this->orderStatus($newer));
@@ -136,7 +137,7 @@ final class ReservationTest extends OrderTestCase
         $newest = $this->order(['MUG-1' => 1]);
         $this->stock->receive($this->mug, $this->first, 5, null);
 
-        self::assertSame(1, $this->orderService($this->db, retryBatchSize: 2)->retryOnHold());
+        self::assertSame(1, $this->orderService($this->db, retryBatchSize: 2)->retryOnHold()->reserved);
         self::assertSame(OrderStatus::Reserved, $this->orderStatus($newest));
     }
 
@@ -148,10 +149,10 @@ final class ReservationTest extends OrderTestCase
         $this->stock->receive($this->mug, $this->first, 5, null);
         $holder = $this->holding('SELECT id FROM orders WHERE id = ' . $locked . ' FOR UPDATE');
 
-        $reserved = $this->withoutLockWait(fn (): int => $this->orders->retryOnHold());
+        $report = $this->withoutLockWait(fn (): RetryReport => $this->orders->retryOnHold());
         $holder->connection()->rollback();
 
-        self::assertSame(1, $reserved);
+        self::assertEquals(new RetryReport(1, 1), $report);
         self::assertSame(OrderStatus::OnHold, $this->orderStatus($locked));
         self::assertSame(OrderStatus::Reserved, $this->orderStatus($next));
         $log = (string) file_get_contents($this->logFile);
@@ -168,7 +169,7 @@ final class ReservationTest extends OrderTestCase
         $holder = $this->holding("UPDATE orders SET status = 'reserved' WHERE id = " . $taken);
         $this->commitLater($holder);
 
-        self::assertSame(1, $this->orders->retryOnHold());
+        self::assertSame(1, $this->orders->retryOnHold()->reserved);
         $holder->connection()->reap_async_query();
 
         self::assertSame(OrderStatus::Reserved, $this->orderStatus($next));

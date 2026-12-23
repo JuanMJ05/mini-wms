@@ -62,7 +62,7 @@ abstract class OrderTestCase extends InventoryTestCase
 
     protected function customer(string $name = 'Sample Customer'): int
     {
-        return $this->customers->create(new CustomerInput($name));
+        return $this->customers->create(new CustomerInput($name, addressLine1: '1 Example Street'));
     }
 
     /**

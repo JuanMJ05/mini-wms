@@ -16,6 +16,7 @@ use MiniWms\Dto\Shipment;
 use MiniWms\Dto\ShipmentDetails;
 use MiniWms\Dto\ShipmentRequest;
 use MiniWms\Dto\SyncReport;
+use MiniWms\Dto\TrackingEvent;
 use MiniWms\Dto\TrackingReport;
 use MiniWms\Enum\OrderStatus;
 use MiniWms\Enum\ShipmentStatus;
@@ -83,11 +84,11 @@ final class ShipmentService
             array_sum(array_map(static fn (OrderLine $line): int => $line->quantity, $this->orders->lines($orderId))),
         ));
 
-        $this->db->retryOnDeadlock(fn () => $this->db->transaction(
-            function () use ($orderId, $userId, $trackingNumber): void {
+        $created = $this->db->retryOnDeadlock(fn (): ?int => $this->db->transaction(
+            function () use ($orderId, $trackingNumber): ?int {
                 $status = $this->orders->lockStatus($orderId) ?? throw new NotFoundException('Order not found.');
                 if ($this->shipments->findByOrderId($orderId) !== null) {
-                    return;
+                    return null;
                 }
                 if (!$status->canTransitionTo(OrderStatus::Shipped)) {
                     throw new ValidationException(['status' => self::NOT_PICKED]);
@@ -96,9 +97,14 @@ final class ShipmentService
                 $now = $this->clock->now();
                 $id = $this->shipments->create($orderId, $this->carrier->code(), $trackingNumber, $now);
                 $this->orderService->markShipped($orderId, $now);
-                $this->logger->info('Shipment created', ['order' => $orderId, 'shipment' => $id, 'user' => $userId]);
+
+                return $id;
             },
         ));
+        // Only after the commit, so the log never names a shipment that was not saved.
+        if ($created !== null) {
+            $this->logger->info('Shipment created', ['order' => $orderId, 'shipment' => $created, 'user' => $userId]);
+        }
 
         return $this->shipments->findByOrderId($orderId)
             ?? throw new LogicException('A shipped order has no shipment.');
@@ -111,6 +117,7 @@ final class ShipmentService
     public function sync(int $shipmentId): Shipment
     {
         $shipment = $this->find($shipmentId);
+        $askedAt = $this->clock->now();
 
         try {
             $report = $this->carrier->track($shipment->trackingNumber);
@@ -124,7 +131,7 @@ final class ShipmentService
             return $this->find($shipmentId);
         }
 
-        $this->recordReport($shipmentId, $report);
+        $this->recordReport($shipmentId, $report, $askedAt);
 
         return $this->find($shipmentId);
     }
@@ -135,6 +142,7 @@ final class ShipmentService
         $synced = 0;
         $delivered = 0;
         $failed = 0;
+        $errors = 0;
         foreach ($this->shipments->dueIds($this->clock->now(), $limit) as $id) {
             try {
                 $shipment = $this->sync($id);
@@ -145,7 +153,8 @@ final class ShipmentService
                     'class' => $e::class,
                     'code' => (int) $e->getCode(),
                 ]);
-                $failed++;
+                $this->recordUnexpectedFailure($id);
+                $errors++;
                 continue;
             }
 
@@ -157,7 +166,7 @@ final class ShipmentService
             $delivered += $shipment->status === ShipmentStatus::Delivered ? 1 : 0;
         }
 
-        return new SyncReport($synced, $delivered, $failed);
+        return new SyncReport($synced, $delivered, $failed, $errors);
     }
 
     public function forOrder(int $orderId): ?ShipmentDetails
@@ -178,9 +187,18 @@ final class ShipmentService
         return $this->shipments->countPending();
     }
 
-    /** @return Page<Shipment> newest first */
-    public function list(?ShipmentStatus $status, ?string $after, ?string $before): Page
+    public function countNeedingAttention(): int
     {
+        return $this->shipments->countNeedingAttention();
+    }
+
+    /** @return Page<Shipment> newest first */
+    public function list(
+        ?ShipmentStatus $status,
+        ?string $after,
+        ?string $before,
+        bool $needingAttention = false,
+    ): Page {
         return Page::keyset(
             $this->cursor($after),
             $this->cursor($before),
@@ -190,6 +208,7 @@ final class ShipmentService
                 $cursor === null ? null : (int) $cursor,
                 $backward,
                 $limit,
+                $needingAttention,
             ),
             static fn (Shipment $shipment): string => (string) $shipment->id,
         );
@@ -200,31 +219,45 @@ final class ShipmentService
         return $this->shipments->findById($id) ?? throw new NotFoundException('Shipment not found.');
     }
 
-    private function recordReport(int $id, TrackingReport $report): void
+    /**
+     * Stores an answer of the carrier. Two syncs can overlap (cron and an admin), so an answer
+     * asked for before the stored one is dropped, and the status never moves backwards.
+     */
+    private function recordReport(int $id, TrackingReport $report, DateTimeImmutable $askedAt): void
     {
-        $this->db->retryOnDeadlock(fn () => $this->db->transaction(function () use ($id, $report): void {
+        $this->db->retryOnDeadlock(fn () => $this->db->transaction(function () use ($id, $report, $askedAt): void {
             $this->shipments->lock($id);
             $shipment = $this->find($id);
-            $now = $this->clock->now();
+            if ($shipment->lastSyncedAt !== null && $shipment->lastSyncedAt > $askedAt) {
+                return;
+            }
 
             $deliveredAt = $shipment->deliveredAt;
             foreach ($report->events as $event) {
+                // A carrier can date events before the shipment was saved here, after a failed
+                // save for example. Nothing happens to a shipment before it exists.
+                $event = new TrackingEvent(
+                    $event->status,
+                    $event->description,
+                    max($event->occurredAt, $shipment->createdAt),
+                );
                 $this->shipments->addEvent($id, $event);
                 if ($event->status === ShipmentStatus::Delivered) {
                     $deliveredAt ??= $event->occurredAt;
                 }
             }
             if ($report->status === ShipmentStatus::Delivered) {
-                $deliveredAt ??= $now;
+                $deliveredAt ??= $askedAt;
             }
 
-            // Delivered is final, whatever a slower, older answer says.
+            $status = $report->status->isBefore($shipment->status) ? $shipment->status : $report->status;
             $this->shipments->recordSync(
                 $id,
-                $deliveredAt === null ? $report->status : ShipmentStatus::Delivered,
+                // Delivered is final, whatever else the answer says.
+                $deliveredAt === null ? $status : ShipmentStatus::Delivered,
                 $deliveredAt,
-                $now,
-                $deliveredAt === null ? $this->minutesAfter($now, self::SYNC_MINUTES) : null,
+                $askedAt,
+                $deliveredAt === null ? $this->minutesAfter($this->clock->now(), self::SYNC_MINUTES) : null,
             );
         }));
     }
@@ -232,14 +265,18 @@ final class ShipmentService
     /**
      * The wait doubles with each failure, up to six hours. After MAX_ATTEMPTS, or at once when
      * trying again is pointless, nothing more is scheduled; an admin can still sync by hand.
+     * A shipment that another sync found delivered in the meantime is left as it is.
      */
     private function recordFailure(int $id, string $error, bool $canRetry): void
     {
         $this->db->retryOnDeadlock(fn () => $this->db->transaction(function () use ($id, $error, $canRetry): void {
             $this->shipments->lock($id);
             $shipment = $this->find($id);
+            if ($shipment->deliveredAt !== null) {
+                return;
+            }
             $attempts = min($shipment->syncAttempts + 1, self::MAX_ATTEMPTS);
-            $giveUp = !$canRetry || $attempts >= self::MAX_ATTEMPTS || $shipment->deliveredAt !== null;
+            $giveUp = !$canRetry || $attempts >= self::MAX_ATTEMPTS;
             $minutes = min(self::MAX_RETRY_MINUTES, self::SYNC_MINUTES * 2 ** ($attempts - 1));
 
             $this->shipments->recordFailure(
@@ -250,6 +287,21 @@ final class ShipmentService
             );
             $this->logger->warning('Tracking sync failed', ['shipment' => $id, 'attempts' => $attempts]);
         }));
+    }
+
+    /** Backs the shipment off too, or it would stay first in line and starve the others. */
+    private function recordUnexpectedFailure(int $id): void
+    {
+        try {
+            $this->recordFailure($id, 'Unexpected error.', true);
+        } catch (Throwable $e) {
+            // The database itself may be what failed.
+            $this->logger->error('Tracking failure not recorded', [
+                'shipment' => $id,
+                'class' => $e::class,
+                'code' => (int) $e->getCode(),
+            ]);
+        }
     }
 
     private function minutesAfter(DateTimeImmutable $time, int $minutes): DateTimeImmutable

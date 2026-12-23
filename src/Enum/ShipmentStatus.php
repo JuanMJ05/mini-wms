@@ -12,6 +12,11 @@ enum ShipmentStatus: string
     case OutForDelivery = 'out_for_delivery';
     case Delivered = 'delivered';
 
+    public function isBefore(self $other): bool
+    {
+        return array_search($this, self::cases(), true) < array_search($other, self::cases(), true);
+    }
+
     public function label(): string
     {
         return ucfirst(str_replace('_', ' ', $this->value));

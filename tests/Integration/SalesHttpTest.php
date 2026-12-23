@@ -402,6 +402,42 @@ final class SalesHttpTest extends DatabaseTestCase
     }
 
     #[Test]
+    public function saysWhatTheCarrierRejected(): void
+    {
+        $this->createCustomerAndStock(10);
+        $customerId = $this->container->get(CustomerService::class)->create(new CustomerInput('No Address'));
+        $orderId = $this->pickedOrder($customerId);
+        $this->signIn(Role::Clerk);
+
+        self::assertSame(303, $this->post('/orders/' . $orderId . '/ship')->status);
+
+        $page = $this->get('/orders/' . $orderId)->body;
+        self::assertStringContainsString(
+            'The carrier rejected the shipment. The order has no shipping address. The order is still picked.',
+            $page,
+        );
+        self::assertSame(OrderStatus::Picked, $this->orderStatus($orderId));
+    }
+
+    #[Test]
+    public function showsTheShipmentsThatNeedAttention(): void
+    {
+        [$customerId] = $this->createCustomerAndStock(10);
+        $shipments = $this->container->get(ShipmentService::class);
+        $stuck = $shipments->ship($this->pickedOrder($customerId), null);
+        $fine = $shipments->ship($this->pickedOrder($customerId), null);
+        $this->signIn(Role::Clerk);
+        self::assertStringNotContainsString('Needs attention:', $this->get('/')->body);
+
+        $this->db->execute('UPDATE shipments SET next_sync_at = NULL WHERE id = ?', [$stuck->id]);
+
+        self::assertStringContainsString('Needs attention: 1<', $this->get('/')->body);
+        $list = $this->get('/shipments', ['attention' => '1'])->body;
+        self::assertStringContainsString($stuck->trackingNumber, $list);
+        self::assertStringNotContainsString($fine->trackingNumber, $list);
+    }
+
+    #[Test]
     public function retriesOrdersOnHoldByButtonAndOnReceipt(): void
     {
         [$customerId, , $locationId] = $this->createCustomerAndStock(0);
@@ -590,7 +626,8 @@ final class SalesHttpTest extends DatabaseTestCase
         }
 
         return [
-            $this->container->get(CustomerService::class)->create(new CustomerInput('Sample Customer')),
+            $this->container->get(CustomerService::class)
+                ->create(new CustomerInput('Sample Customer', addressLine1: '1 Example Street')),
             $productId,
             $locationId,
         ];

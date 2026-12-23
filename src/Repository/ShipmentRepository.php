@@ -123,9 +123,14 @@ final class ShipmentRepository
     }
 
     /** @return list<Shipment> newest first, oldest first when going backward */
-    public function page(?ShipmentStatus $status, ?int $cursor, bool $backward, int $limit): array
-    {
-        $conditions = [];
+    public function page(
+        ?ShipmentStatus $status,
+        ?int $cursor,
+        bool $backward,
+        int $limit,
+        bool $needingAttention = false,
+    ): array {
+        $conditions = $needingAttention ? ['s.delivered_at IS NULL AND s.next_sync_at IS NULL'] : [];
         $params = [];
         if ($status !== null) {
             $conditions[] = 's.status = ?';
@@ -153,6 +158,16 @@ final class ShipmentRepository
     public function countPending(): int
     {
         $row = $this->db->fetchOne('SELECT COUNT(*) AS total FROM shipments WHERE delivered_at IS NULL');
+
+        return (int) ($row['total'] ?? 0);
+    }
+
+    /** Not delivered and no longer synced automatically, as in Shipment::needsAttention(). */
+    public function countNeedingAttention(): int
+    {
+        $row = $this->db->fetchOne(
+            'SELECT COUNT(*) AS total FROM shipments WHERE delivered_at IS NULL AND next_sync_at IS NULL'
+        );
 
         return (int) ($row['total'] ?? 0);
     }

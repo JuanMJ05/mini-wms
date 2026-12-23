@@ -96,8 +96,23 @@ final class FakeCarrierTest extends ShipmentTestCase
         $this->carrier()->track('SIM000000000000');
     }
 
+    #[Test]
+    public function rejectsAnEmptyAddress(): void
+    {
+        $this->expectException(CarrierRejectedException::class);
+
+        $this->carrier()->createShipment(new ShipmentRequest(
+            'SO-000001',
+            'Sample Recipient',
+            new Address(null, null, null, null, null, null),
+            2,
+        ));
+    }
+
     private function request(string $reference): ShipmentRequest
     {
-        return new ShipmentRequest($reference, 'Sample Recipient', new Address(null, null, null, null, null, null), 2);
+        $address = new Address('1 Example Street', null, null, null, null, null);
+
+        return new ShipmentRequest($reference, 'Sample Recipient', $address, 2);
     }
 }

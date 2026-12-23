@@ -15,4 +15,9 @@ final readonly class Address
         public ?string $countryCode,
     ) {
     }
+
+    public function isEmpty(): bool
+    {
+        return array_filter(get_object_vars($this), static fn (?string $part): bool => (string) $part !== '') === [];
+    }
 }
