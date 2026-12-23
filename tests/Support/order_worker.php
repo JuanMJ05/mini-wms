@@ -5,10 +5,19 @@ declare(strict_types=1);
 use MiniWms\Core\Config;
 use MiniWms\Core\Container;
 use MiniWms\Core\Database;
+use MiniWms\Enum\OrderStatus;
+use MiniWms\Exception\InsufficientStockException;
 use MiniWms\Exception\ValidationException;
 use MiniWms\Service\OrderService;
+use MiniWms\Service\ShopifyHmacVerifier;
+use MiniWms\Service\StockService;
+use MiniWms\Service\WebhookService;
 
-// Started by ReservationConcurrencyTest: the ids of the orders to reserve, in that order.
+// Started by ReservationConcurrencyTest as "action arguments":
+//   reserve orderId...        pick orderId...
+//   pick-all orderId...       keeps trying until every order is picked
+//   transfer productId fromId toId times
+//   deliver webhookId base64Body
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
@@ -22,6 +31,8 @@ if (!str_ends_with($config->dbName, '_test')) {
 /** @var Closure(Config): Container $buildContainer */
 $buildContainer = require $root . '/config/container.php';
 $container = $buildContainer($config);
+$secret = 'test-webhook-secret';
+$container->set(ShopifyHmacVerifier::class, static fn (): ShopifyHmacVerifier => new ShopifyHmacVerifier($secret));
 $orders = $container->get(OrderService::class);
 $container->get(Database::class)->connection();
 
@@ -29,16 +40,63 @@ $container->get(Database::class)->connection();
 echo "ready\n";
 fgets(STDIN);
 
-$result = ['reserved' => 0, 'short' => 0, 'taken' => 0, 'errors' => []];
-foreach (array_map('intval', array_slice($argv, 1)) as $orderId) {
+$action = $argv[1];
+$arguments = array_slice($argv, 2);
+$result = ['done' => 0, 'short' => 0, 'refused' => 0, 'errors' => []];
+$attempt = static function (callable $work) use (&$result): void {
     try {
-        $result[$orders->reserve($orderId)->reserved ? 'reserved' : 'short']++;
-    } catch (ValidationException) {
-        // The other worker with this order reserved it first.
-        $result['taken']++;
+        $result[$work()]++;
+    } catch (ValidationException | InsufficientStockException) {
+        // Another worker got there first, or took the units.
+        $result['refused']++;
     } catch (Throwable $e) {
         $result['errors'][] = $e::class . ' ' . $e->getCode() . ': ' . $e->getMessage();
     }
+};
+$pick = static function (int $id) use ($orders): string {
+    $orders->pick($id, null);
+
+    return 'done';
+};
+
+if ($action === 'reserve') {
+    foreach (array_map('intval', $arguments) as $id) {
+        $attempt(static fn (): string => $orders->reserve($id)->reserved ? 'done' : 'short');
+    }
+} elseif ($action === 'pick') {
+    foreach (array_map('intval', $arguments) as $id) {
+        $attempt(static fn (): string => $pick($id));
+    }
+} elseif ($action === 'pick-all') {
+    $pending = array_map('intval', $arguments);
+    $deadline = time() + 20;
+    while ($pending !== [] && $result['errors'] === [] && time() < $deadline) {
+        foreach ($pending as $index => $id) {
+            if ($orders->get($id)->order->status === OrderStatus::Reserved) {
+                $attempt(static fn (): string => $pick($id));
+                unset($pending[$index]);
+            }
+        }
+    }
+} elseif ($action === 'transfer') {
+    [$productId, $fromId, $toId, $times] = array_map('intval', $arguments);
+    $stock = $container->get(StockService::class);
+    for ($i = 0; $i < $times; $i++) {
+        $attempt(static function () use ($stock, $productId, $fromId, $toId): string {
+            $stock->transfer($productId, $fromId, $toId, 3, null);
+
+            return 'done';
+        });
+    }
+} else {
+    [$webhookId, $body] = [$arguments[0], (string) base64_decode($arguments[1], true)];
+    $signature = base64_encode(hash_hmac('sha256', $body, $secret, true));
+    $webhooks = $container->get(WebhookService::class);
+    $attempt(static function () use ($webhooks, $body, $signature, $webhookId): string {
+        $webhooks->handle($body, $signature, $webhookId, 'orders/create', 'demo-shop.example');
+
+        return 'done';
+    });
 }
 
 echo json_encode($result, JSON_THROW_ON_ERROR), "\n";

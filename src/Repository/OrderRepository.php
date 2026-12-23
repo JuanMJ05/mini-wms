@@ -220,12 +220,12 @@ final class OrderRepository
         return $this->db->fetchOne('SELECT 1 FROM orders WHERE customer_id = ? LIMIT 1', [$customerId]) !== null;
     }
 
-    /** @return list<int> oldest first */
-    public function idsByStatus(OrderStatus $status, int $limit): array
+    /** @return list<int> the ids after $afterId, oldest first */
+    public function idsByStatus(OrderStatus $status, int $afterId, int $limit): array
     {
         $rows = $this->db->fetchAll(
-            'SELECT id FROM orders WHERE status = ? ORDER BY id LIMIT ?',
-            [$status->value, $limit],
+            'SELECT id FROM orders WHERE status = ? AND id > ? ORDER BY id LIMIT ?',
+            [$status->value, $afterId, $limit],
         );
 
         return array_map(static fn (array $row): int => (int) $row['id'], $rows);

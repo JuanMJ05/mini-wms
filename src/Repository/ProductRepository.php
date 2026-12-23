@@ -38,21 +38,14 @@ final class ProductRepository
         return $this->findOne(self::SELECT . ' WHERE p.barcode = ?', [$barcode]);
     }
 
-    /**
-     * Products whose SKU or barcode is one of the codes, with a shared lock.
-     *
-     * @param list<string> $codes not empty
-     * @return list<Product>
-     */
-    public function findByCodesForShare(array $codes): array
+    public function findBySkuForShare(string $sku): ?Product
     {
-        $marks = implode(', ', array_fill(0, count($codes), '?'));
-        $rows = $this->db->fetchAll(
-            self::SELECT . ' WHERE p.sku IN (' . $marks . ') OR p.barcode IN (' . $marks . ') LOCK IN SHARE MODE',
-            [...$codes, ...$codes],
-        );
+        return $this->findOne(self::SELECT . ' WHERE p.sku = ? LOCK IN SHARE MODE', [$sku]);
+    }
 
-        return array_map(self::hydrate(...), $rows);
+    public function findByBarcodeForShare(string $barcode): ?Product
+    {
+        return $this->findOne(self::SELECT . ' WHERE p.barcode = ? LOCK IN SHARE MODE', [$barcode]);
     }
 
     /**

@@ -128,6 +128,54 @@ final class ReservationTest extends OrderTestCase
     }
 
     #[Test]
+    public function ordersThatStayShortDoNotHideNewerOnesFromTheRetry(): void
+    {
+        for ($i = 0; $i < 4; $i++) {
+            $this->order(['MUG-1' => 100]);
+        }
+        $newest = $this->order(['MUG-1' => 1]);
+        $this->stock->receive($this->mug, $this->first, 5, null);
+
+        self::assertSame(1, $this->orderService($this->db, retryBatchSize: 2)->retryOnHold());
+        self::assertSame(OrderStatus::Reserved, $this->orderStatus($newest));
+    }
+
+    #[Test]
+    public function anOrderLockedElsewhereDoesNotStopTheRetryOfTheOthers(): void
+    {
+        $locked = $this->order(['MUG-1' => 1]);
+        $next = $this->order(['MUG-1' => 1]);
+        $this->stock->receive($this->mug, $this->first, 5, null);
+        $holder = $this->holding('SELECT id FROM orders WHERE id = ' . $locked . ' FOR UPDATE');
+
+        $reserved = $this->withoutLockWait(fn (): int => $this->orders->retryOnHold());
+        $holder->connection()->rollback();
+
+        self::assertSame(1, $reserved);
+        self::assertSame(OrderStatus::OnHold, $this->orderStatus($locked));
+        self::assertSame(OrderStatus::Reserved, $this->orderStatus($next));
+        $log = (string) file_get_contents($this->logFile);
+        self::assertStringContainsString('{"order":' . $locked . ',"code":1205}', $log);
+    }
+
+    #[Test]
+    public function anOrderReservedElsewhereSinceTheListWasReadIsSkipped(): void
+    {
+        $taken = $this->order(['MUG-1' => 1]);
+        $next = $this->order(['MUG-1' => 1]);
+        $this->stock->receive($this->mug, $this->first, 5, null);
+        // Not committed yet, so the list still shows the order and its lock has to be waited for.
+        $holder = $this->holding("UPDATE orders SET status = 'reserved' WHERE id = " . $taken);
+        $this->commitLater($holder);
+
+        self::assertSame(1, $this->orders->retryOnHold());
+        $holder->connection()->reap_async_query();
+
+        self::assertSame(OrderStatus::Reserved, $this->orderStatus($next));
+        self::assertSame([5, 1], $this->balance($this->mug, $this->first));
+    }
+
+    #[Test]
     public function pickingTakesExactlyWhatWasReserved(): void
     {
         $user = (new UserRepository($this->db))->create('c@example.com', 'Clerk', Role::Clerk, 'x');

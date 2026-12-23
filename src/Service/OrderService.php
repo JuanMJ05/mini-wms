@@ -9,6 +9,7 @@ use InvalidArgumentException;
 use LogicException;
 use MiniWms\Core\Clock;
 use MiniWms\Core\Database;
+use MiniWms\Core\Logger;
 use MiniWms\Dto\Address;
 use MiniWms\Dto\CreatedOrder;
 use MiniWms\Dto\NewOrderLine;
@@ -32,6 +33,7 @@ use MiniWms\Repository\CustomerRepository;
 use MiniWms\Repository\OrderRepository;
 use MiniWms\Repository\ProductRepository;
 use MiniWms\Support\Money;
+use mysqli_sql_exception;
 
 /**
  * Every status change locks the order first and checks the state machine against the locked status.
@@ -41,8 +43,8 @@ final class OrderService
 {
     public const PAGE_SIZE = 25;
 
-    /** Orders tried by one run of retryOnHold(). */
-    public const RETRY_LIMIT = 500;
+    /** Lines that can be entered on one order. */
+    public const MAX_LINES = 100;
 
     /** Largest quantity of a stock movement (INT). */
     private const MAX_QUANTITY = 2147483647;
@@ -62,6 +64,8 @@ final class OrderService
         private readonly ProductRepository $products,
         private readonly StockService $stock,
         private readonly Clock $clock,
+        private readonly Logger $logger,
+        private readonly int $retryBatchSize = 500,
     ) {
     }
 
@@ -113,7 +117,8 @@ final class OrderService
 
     /**
      * Saves the order as "new", then tries to reserve it. The two steps are separate transactions,
-     * so a shortage still leaves a saved order, on hold.
+     * so a shortage still leaves a saved order, on hold. A database failure in the second step is
+     * not passed on: the order exists, and reporting an error would get it entered twice.
      *
      * Errors are keyed "customer_id", "lines", "lines.N.product_code", "lines.N.quantity",
      * "lines.N.unit_price" and "note", where N is the index in the input. Blank lines are skipped.
@@ -125,7 +130,7 @@ final class OrderService
                 $errors = [];
 
                 $customer = preg_match('/^\d{1,18}$/D', $input->customerId) === 1
-                    ? $this->customers->findById((int) $input->customerId)
+                    ? $this->customers->findByIdForShare((int) $input->customerId)
                     : null;
                 if ($customer === null) {
                     $errors['customer_id'] = 'Choose a customer.';
@@ -155,7 +160,14 @@ final class OrderService
             }),
         );
 
-        return new CreatedOrder($id, $this->reserve($id, $userId));
+        try {
+            $reservation = $this->reserve($id, $userId);
+        } catch (mysqli_sql_exception $e) {
+            $this->logger->error('Reservation of a new order failed', ['code' => $e->getCode()]);
+            $reservation = null;
+        }
+
+        return new CreatedOrder($id, $reservation);
     }
 
     /**
@@ -198,6 +210,7 @@ final class OrderService
      * All lines or nothing. A shortage is a result, not an error: the order goes on hold.
      *
      * @throws ValidationException when the order is past the reservation step
+     * @throws mysqli_sql_exception when the database gives up, for example on a lock
      */
     public function reserve(int $id, ?int $userId = null): ReservationResult
     {
@@ -237,23 +250,39 @@ final class OrderService
     }
 
     /**
-     * Tries the orders on hold, oldest first. Call it after stock arrives.
+     * Tries every order on hold, oldest first. Call it after stock arrives. An order that fails with
+     * a database error stays on hold and does not stop the others.
      *
      * @return int number of orders reserved
      */
     public function retryOnHold(): int
     {
         $reserved = 0;
-        foreach ($this->orders->idsByStatus(OrderStatus::OnHold, self::RETRY_LIMIT) as $id) {
-            try {
-                $reserved += $this->reserve($id)->reserved ? 1 : 0;
-            } catch (ValidationException) {
-                // Someone else moved the order on since the list was read.
-                continue;
+        $after = 0;
+        do {
+            // Read in batches by id, so orders that stay short do not hide the newer ones.
+            $ids = $this->orders->idsByStatus(OrderStatus::OnHold, $after, $this->retryBatchSize);
+            foreach ($ids as $id) {
+                $reserved += $this->reserveWaiting($id) ? 1 : 0;
+                $after = $id;
             }
-        }
+        } while (count($ids) === $this->retryBatchSize);
 
         return $reserved;
+    }
+
+    private function reserveWaiting(int $id): bool
+    {
+        try {
+            return $this->reserve($id)->reserved;
+        } catch (ValidationException) {
+            // Someone else moved the order on since the list was read.
+            return false;
+        } catch (mysqli_sql_exception $e) {
+            $this->logger->error('Reservation of a waiting order failed', ['order' => $id, 'code' => $e->getCode()]);
+
+            return false;
+        }
     }
 
     public function pick(int $id, ?int $userId): void
@@ -355,11 +384,9 @@ final class OrderService
         if ($inputs === []) {
             return [[], 0, ['lines' => 'Add at least one line.']];
         }
-
-        [$bySkuMap, $byBarcodeMap] = $this->productsFor(array_values(array_map(
-            static fn (OrderLineInput $l): string => mb_scrub($l->productCode),
-            $inputs,
-        )));
+        if (count($inputs) > self::MAX_LINES) {
+            return [[], 0, ['lines' => sprintf('An order can have at most %d lines.', self::MAX_LINES)]];
+        }
 
         $errors = [];
         $lines = [];
@@ -368,8 +395,7 @@ final class OrderService
             $field = 'lines.' . $index . '.';
             $suffix = $bySku ? ' (SKU ' . $input->productCode . ')' : '';
 
-            $key = mb_strtolower(mb_scrub($input->productCode));
-            $product = $bySkuMap[$key] ?? ($bySku ? null : $byBarcodeMap[$key] ?? null);
+            $product = $this->findProduct(mb_scrub($input->productCode), $bySku);
             if ($product === null) {
                 $errors[$field . 'product_code'] = $bySku
                     ? 'Unknown SKU: ' . $input->productCode
@@ -434,23 +460,17 @@ final class OrderService
     }
 
     /**
-     * One query for all the codes of an order.
-     *
-     * @param list<string> $codes
-     * @return array{array<string, Product>, array<string, Product>} by lower case SKU and barcode
+     * The database compares the codes, so they match as they do everywhere else (without case or
+     * accents). The product stays locked until the order is saved.
      */
-    private function productsFor(array $codes): array
+    private function findProduct(string $code, bool $skuOnly): ?Product
     {
-        $bySku = [];
-        $byBarcode = [];
-        foreach ($this->products->findByCodesForShare($codes) as $product) {
-            $bySku[mb_strtolower($product->sku)] = $product;
-            if ($product->barcode !== null) {
-                $byBarcode[mb_strtolower($product->barcode)] = $product;
-            }
+        if ($code === '') {
+            return null;
         }
 
-        return [$bySku, $byBarcode];
+        return $this->products->findBySkuForShare($code)
+            ?? ($skuOnly ? null : $this->products->findByBarcodeForShare($code));
     }
 
     private function cursor(?string $cursor): ?string

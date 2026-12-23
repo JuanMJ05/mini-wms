@@ -29,7 +29,7 @@ final class ProductService
     private const BARCODE_TAKEN = 'Another product already uses this barcode.';
     private const SKU_IS_A_BARCODE = 'Another product already uses this value as its barcode.';
     private const BARCODE_IS_A_SKU = 'Another product already uses this value as its SKU.';
-    private const HAS_HISTORY = 'This product has stock history. Archive it instead.';
+    private const HAS_HISTORY = 'This product has orders or stock history. Archive it instead.';
 
     public function __construct(
         private readonly ProductRepository $products,

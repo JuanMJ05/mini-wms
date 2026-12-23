@@ -104,15 +104,6 @@ abstract class InventoryTestCase extends DatabaseTestCase
     }
 
     /**
-     * Commits the open transaction of another connection one second from now, without blocking,
-     * so this connection can meanwhile run into its locks.
-     */
-    protected function commitLater(Database $holder): void
-    {
-        $holder->connection()->query('BEGIN NOT ATOMIC DO SLEEP(1); COMMIT; END', MYSQLI_ASYNC);
-    }
-
-    /**
      * Walks a list forward to the last page and back again.
      *
      * @template T

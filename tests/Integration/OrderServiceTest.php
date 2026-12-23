@@ -13,6 +13,7 @@ use MiniWms\Enum\OrderSource;
 use MiniWms\Enum\OrderStatus;
 use MiniWms\Exception\NotFoundException;
 use MiniWms\Exception\ValidationException;
+use MiniWms\Service\OrderService;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 
@@ -33,7 +34,7 @@ final class OrderServiceTest extends OrderTestCase
         $this->customers->update($customer, new CustomerInput('Renamed'));
 
         $details = $this->orders->get($created->id);
-        self::assertFalse($created->reservation->reserved);
+        self::assertFalse($created->reservation?->reserved);
         self::assertSame(sprintf('SO-%06d', $created->id), $details->order->number);
         self::assertSame(OrderSource::Manual, $details->order->source);
         self::assertNull($details->order->externalId);
@@ -133,6 +134,51 @@ final class OrderServiceTest extends OrderTestCase
             fn () => $this->orders->create(new OrderInput((string) $this->customer(), []), null),
             'lines',
         );
+    }
+
+    #[Test]
+    public function refusesMoreLinesThanAnOrderCanHave(): void
+    {
+        $this->product('MUG-1');
+        $customer = (string) $this->customer();
+        $lines = array_fill(0, OrderService::MAX_LINES, new OrderLineInput('MUG-1', '1'));
+
+        $this->assertInvalid(fn () => $this->orders->create(
+            new OrderInput($customer, [...$lines, new OrderLineInput('MUG-1', '1')]),
+            null,
+        ), 'lines');
+        $id = $this->orders->create(new OrderInput($customer, [...$lines, new OrderLineInput('', '')]), null)->id;
+        self::assertSame(OrderService::MAX_LINES, $this->orders->get($id)->lines[0]->quantity);
+    }
+
+    #[Test]
+    public function reportsACustomerDeletedWhileTheOrderIsBeingCreated(): void
+    {
+        $this->product('MUG-1');
+        $customer = $this->customer();
+        $holder = $this->holding('DELETE FROM customers WHERE id = ' . $customer);
+        $this->commitLater($holder);
+
+        $this->assertInvalid(
+            fn () => $this->orders->create(new OrderInput((string) $customer, [
+                new OrderLineInput('MUG-1', '1'),
+            ]), null),
+            'customer_id',
+        );
+        $holder->connection()->reap_async_query();
+    }
+
+    #[Test]
+    public function matchesProductCodesAsTheReceiveFormDoes(): void
+    {
+        $cafe = $this->product('CAFE-1', barcode: 'ABC-9');
+        $customer = (string) $this->customer();
+
+        foreach (["caf\u{e9}-1", 'cafe-1', 'abc-9'] as $code) {
+            self::assertSame($cafe, $this->products->findByCode($code)?->id, $code);
+            $id = $this->orders->create(new OrderInput($customer, [new OrderLineInput($code, '1')]), null)->id;
+            self::assertSame($cafe, $this->orders->get($id)->lines[0]->productId, $code);
+        }
     }
 
     /** @return iterable<string, array{OrderStatus, string, ?OrderStatus}> from, action, result or null */

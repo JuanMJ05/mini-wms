@@ -27,6 +27,14 @@ final class CustomerRepository
         return $row === null ? null : $this->hydrate($row);
     }
 
+    /** Shared lock, so the customer cannot be deleted until the transaction ends. */
+    public function findByIdForShare(int $id): ?Customer
+    {
+        $row = $this->db->fetchOne(self::SELECT . ' WHERE id = ? LOCK IN SHARE MODE', [$id]);
+
+        return $row === null ? null : $this->hydrate($row);
+    }
+
     public function findIdByShopifyId(int $shopifyCustomerId): ?int
     {
         $row = $this->db->fetchOne('SELECT id FROM customers WHERE shopify_customer_id = ?', [$shopifyCustomerId]);

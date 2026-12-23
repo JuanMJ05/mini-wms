@@ -12,6 +12,7 @@ use MiniWms\Core\Config;
 use MiniWms\Core\Container;
 use MiniWms\Core\Csrf;
 use MiniWms\Core\Database;
+use MiniWms\Core\Logger;
 use MiniWms\Core\Request;
 use MiniWms\Core\Response;
 use MiniWms\Core\Router;
@@ -43,6 +44,8 @@ final class SalesHttpTest extends DatabaseTestCase
 
     private App $app;
 
+    private string $logFile;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -58,6 +61,9 @@ final class SalesHttpTest extends DatabaseTestCase
         $this->container->set(Clock::class, static fn (): Clock => new FixedClock());
         $db = $this->db;
         $this->container->set(Database::class, static fn (): Database => $db);
+        $logFile = sys_get_temp_dir() . '/sales-' . bin2hex(random_bytes(6)) . '.log';
+        $this->logFile = $logFile;
+        $this->container->set(Logger::class, static fn (): Logger => new Logger($logFile, new FixedClock()));
 
         $router = new Router();
         $registerRoutes($router);
@@ -76,6 +82,9 @@ final class SalesHttpTest extends DatabaseTestCase
     protected function tearDown(): void
     {
         restore_error_handler();
+        if (is_file($this->logFile)) {
+            unlink($this->logFile);
+        }
 
         parent::tearDown();
     }
@@ -186,6 +195,7 @@ final class SalesHttpTest extends DatabaseTestCase
         $this->signIn(Role::Clerk);
 
         $response = $this->post('/orders', [
+            'form_end' => '1',
             'customer_id' => (string) $customerId,
             'note' => 'Leave at the door',
             'lines' => [
@@ -202,10 +212,69 @@ final class SalesHttpTest extends DatabaseTestCase
         self::assertStringContainsString('value="abc"', $response->body);
         self::assertStringContainsString('Leave at the door</textarea>', $response->body);
 
-        $empty = $this->post('/orders', ['customer_id' => '999999']);
+        $empty = $this->post('/orders', ['customer_id' => '999999', 'form_end' => '1']);
         self::assertSame(422, $empty->status);
         self::assertStringContainsString('id="customer_id-error"', $empty->body);
         self::assertStringContainsString('id="lines-error"', $empty->body);
+    }
+
+    #[Test]
+    public function refusesAnOrderFormThatArrivedCutShort(): void
+    {
+        [$customerId] = $this->createCustomerAndStock(10);
+        $this->signIn(Role::Clerk);
+        $form = $this->get('/orders/new', ['customer_id' => (string) $customerId])->body;
+        self::assertMatchesRegularExpression('#name="form_end" value="1">\s*</form>#', $form);
+
+        $cut = $this->orderForm($customerId, '1');
+        unset($cut['form_end']);
+        $response = $this->post('/orders', $cut);
+
+        self::assertSame(422, $response->status);
+        self::assertStringContainsString('The form was cut short', $response->body);
+        self::assertSame(0, array_sum($this->container->get(OrderService::class)->countByStatus()));
+    }
+
+    #[Test]
+    public function saysWhenAnOrderWasSavedButNotReserved(): void
+    {
+        [$customerId] = $this->createCustomerAndStock(10);
+        $this->signIn(Role::Clerk);
+        $holder = $this->holding('SELECT * FROM stock FOR UPDATE');
+
+        $response = $this->withoutLockWait(
+            fn (): Response => $this->post('/orders', $this->orderForm($customerId, '4'))
+        );
+        $holder->connection()->rollback();
+
+        self::assertSame(303, $response->status);
+        $page = $this->get($response->headers['Location'])->body;
+        self::assertStringContainsString('its stock is not reserved yet', $page);
+        self::assertStringContainsString('Reserve stock', $page);
+        self::assertSame(1, $this->container->get(OrderService::class)->countByStatus()['new']);
+        $log = (string) file_get_contents($this->logFile);
+        self::assertStringContainsString('Reservation of a new order failed {"code":1205}', $log);
+    }
+
+    #[Test]
+    public function keepsAReceiptWhenTheOrdersOnHoldCannotBeRead(): void
+    {
+        [, , $locationId] = $this->createCustomerAndStock(0);
+        $this->signIn(Role::Clerk);
+        $holder = Database::fromConfig($this->config);
+        $holder->connection()->query('LOCK TABLES orders WRITE');
+
+        $response = $this->withoutLockWait(fn (): Response => $this->post('/inventory/receive', [
+            'product_code' => 'MUG-1',
+            'location_id' => (string) $locationId,
+            'quantity' => '2',
+        ]));
+        $holder->connection()->query('UNLOCK TABLES');
+
+        self::assertSame(303, $response->status);
+        self::assertStringContainsString('Received 2 of MUG-1', $this->get($response->headers['Location'])->body);
+        $log = (string) file_get_contents($this->logFile);
+        self::assertStringContainsString('Retrying orders on hold failed', $log);
     }
 
     #[Test]
@@ -471,6 +540,7 @@ final class SalesHttpTest extends DatabaseTestCase
             'customer_id' => (string) $customerId,
             'note' => '',
             'lines' => [['product_code' => 'MUG-1', 'quantity' => $quantity, 'unit_price' => '']],
+            'form_end' => '1',
         ];
     }
 

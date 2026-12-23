@@ -108,9 +108,14 @@
     });
 
     // Another row for the order form, copied from the last one and renumbered.
-    document.querySelector('[data-add-line]')?.addEventListener('click', () => {
+    document.querySelector('[data-add-line]')?.addEventListener('click', (event) => {
         const list = document.querySelector('[data-lines]');
         const index = list.children.length;
+        const max = Number(event.currentTarget.dataset.maxLines);
+        if (index >= max) {
+            return;
+        }
+        event.currentTarget.disabled = index + 1 >= max;
         const row = list.lastElementChild.cloneNode(true);
 
         row.querySelector('legend').textContent = `Line ${index + 1}`;

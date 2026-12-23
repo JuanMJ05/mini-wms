@@ -123,6 +123,7 @@ return static function (Config $config): Container {
         $c->get(ProductRepository::class),
         $c->get(StockService::class),
         $c->get(Clock::class),
+        $c->get(Logger::class),
     ));
     $container->set(
         ShopifyHmacVerifier::class,

@@ -56,4 +56,41 @@ abstract class DatabaseTestCase extends TestCase
             $this->db->execute('SET FOREIGN_KEY_CHECKS = 1');
         }
     }
+
+    /**
+     * Runs $fn with this connection failing at once, not after the usual wait, when another
+     * connection holds a lock it needs.
+     *
+     * @template T
+     * @param callable(): T $fn
+     * @return T
+     */
+    protected function withoutLockWait(callable $fn): mixed
+    {
+        $this->db->execute('SET SESSION innodb_lock_wait_timeout = 0, SESSION lock_wait_timeout = 0');
+        try {
+            return $fn();
+        } finally {
+            $this->db->execute('SET SESSION innodb_lock_wait_timeout = DEFAULT, SESSION lock_wait_timeout = DEFAULT');
+        }
+    }
+
+    /**
+     * Commits the open transaction of another connection one second from now, without blocking,
+     * so this connection can meanwhile run into its locks.
+     */
+    protected function commitLater(Database $holder): void
+    {
+        $holder->connection()->query('BEGIN NOT ATOMIC DO SLEEP(1); COMMIT; END', MYSQLI_ASYNC);
+    }
+
+    /** Another connection with an open transaction that has run $sql, so it holds those locks. */
+    protected function holding(string $sql): Database
+    {
+        $holder = Database::fromConfig($this->config);
+        $holder->connection()->begin_transaction();
+        $holder->connection()->query($sql);
+
+        return $holder;
+    }
 }

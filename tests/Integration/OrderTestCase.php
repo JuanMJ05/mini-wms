@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MiniWms\Tests\Integration;
 
 use MiniWms\Core\Database;
+use MiniWms\Core\Logger;
 use MiniWms\Dto\CustomerInput;
 use MiniWms\Dto\OrderInput;
 use MiniWms\Dto\OrderLineInput;
@@ -21,10 +22,13 @@ abstract class OrderTestCase extends InventoryTestCase
 
     protected OrderService $orders;
 
+    protected string $logFile;
+
     protected function setUp(): void
     {
         parent::setUp();
 
+        $this->logFile = sys_get_temp_dir() . '/orders-' . bin2hex(random_bytes(6)) . '.log';
         $this->customers = new CustomerService(
             new CustomerRepository($this->db),
             new OrderRepository($this->db),
@@ -33,7 +37,16 @@ abstract class OrderTestCase extends InventoryTestCase
         $this->orders = $this->orderService($this->db);
     }
 
-    protected function orderService(Database $db): OrderService
+    protected function tearDown(): void
+    {
+        if (is_file($this->logFile)) {
+            unlink($this->logFile);
+        }
+
+        parent::tearDown();
+    }
+
+    protected function orderService(Database $db, int $retryBatchSize = 500): OrderService
     {
         return new OrderService(
             $db,
@@ -42,6 +55,8 @@ abstract class OrderTestCase extends InventoryTestCase
             new ProductRepository($db),
             $this->stockService($db),
             $this->clock,
+            new Logger($this->logFile, $this->clock),
+            $retryBatchSize,
         );
     }
 

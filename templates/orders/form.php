@@ -7,6 +7,7 @@ declare(strict_types=1);
  * @var MiniWms\Dto\OrderInput $input
  * @var list<MiniWms\Dto\OrderLineInput> $rows
  * @var array<string, string> $errors
+ * @var int $maxLines
  * @var string $csrfToken
  */
 
@@ -75,7 +76,8 @@ require __DIR__ . '/../partials/breadcrumbs.php';
                 <?php endforeach; ?>
             </div>
 
-            <button type="button" class="button button--secondary add-line" data-add-line>Add line</button>
+            <button type="button" class="button button--secondary add-line" data-add-line
+                data-max-lines="<?= e($maxLines) ?>">Add line</button>
         </fieldset>
 
         <div class="field section">
@@ -88,5 +90,7 @@ require __DIR__ . '/../partials/breadcrumbs.php';
             <button type="submit" class="button">Create order</button>
             <a class="button button--quiet" href="/orders">Cancel</a>
         </div>
+        <!-- Keep last: its absence means the server received only part of the form. -->
+        <input type="hidden" name="form_end" value="1">
     </form>
 </section>

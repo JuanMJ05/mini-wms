@@ -86,6 +86,13 @@ final class OrderController
     {
         $input = new OrderInput($request->input('customer_id'), $this->lines($request), $request->input('note'));
 
+        // The last field of the form. PHP drops the fields past max_input_vars without an error.
+        if ($request->input('form_end') !== '1') {
+            $errors = ['lines' => 'The form was cut short, the order has too many lines.'];
+
+            return $this->form($this->findCustomer($input->customerId), $input, $errors, 422);
+        }
+
         try {
             $created = $this->orders->create($input, $this->userId());
         } catch (ValidationException $exception) {
@@ -93,7 +100,12 @@ final class OrderController
         }
 
         $number = $this->orders->get($created->id)->order->number;
-        if ($created->reservation->reserved) {
+        if ($created->reservation === null) {
+            $this->session->flash('info', sprintf(
+                'Order %s was saved, but its stock is not reserved yet. Press "Reserve stock" to try again.',
+                $number,
+            ));
+        } elseif ($created->reservation->reserved) {
             $this->session->flash('success', sprintf('Order %s was created and its stock is reserved.', $number));
         } else {
             $this->session->flash('info', sprintf(
@@ -203,6 +215,7 @@ final class OrderController
             'input' => $input,
             'rows' => $rows,
             'errors' => $errors,
+            'maxLines' => OrderService::MAX_LINES,
         ], $status);
     }
 
