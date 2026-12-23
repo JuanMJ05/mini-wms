@@ -17,9 +17,25 @@ release (phase 4).
 | Phase | Scope | State |
 | ----- | ----- | ----- |
 | 1 | Docker, migrations, router, container, auth, layout | done |
-| 2 | Products, inventory, stock movements | pending |
+| 2 | Products, inventory, stock movements | done |
 | 3 | Customers, orders, Shopify webhook | pending |
 | 4 | Shipments, cron, backups, CI, full README | pending |
+
+## What works today
+
+- Sign in and out, with two roles. Clerks can view everything, receive stock
+  and move it between locations. Admins can also manage products and
+  locations and adjust stock.
+- Products with SKU, barcode, unit price and a low stock threshold.
+- Locations (bins) and the stock of each product in each location.
+- Receiving, transfers between locations and adjustments. Every change is a
+  line in the stock ledger, and the full history can be filtered by product,
+  location and type.
+- A dashboard with the number of active products and locations and the
+  products that are low on stock.
+
+The terms used in the code and on the screens are defined in
+[docs/domain.md](docs/domain.md).
 
 ## Stack
 
@@ -65,7 +81,8 @@ The first start installs the Composer dependencies and applies the database
 migrations. The app is then at <http://localhost:8080>.
 
 The seed script creates two demo users, `admin@example.com` and
-`clerk@example.com`. Their passwords are the `SEED_ADMIN_PASSWORD` and
+`clerk@example.com`, plus a small demo inventory: 8 locations, 12 products
+and their opening stock. Their passwords are the `SEED_ADMIN_PASSWORD` and
 `SEED_CLERK_PASSWORD` values in your `.env`. The values in `.env.example` are
 demo values for local use only.
 
@@ -113,6 +130,28 @@ migrations again. Keeping one schema change per file makes this rare.
 - **Matched rows.** The connection uses `MYSQLI_CLIENT_FOUND_ROWS`, so an
   `UPDATE` returns the number of rows it matched. Zero always means that the
   row does not exist, even when the new values equal the old ones.
+- **Stock is a ledger.** The `stock` table holds the current balance and
+  `stock_movements` holds every change. Only `StockService` writes to them,
+  always both in one transaction, after locking the balance row with
+  `SELECT ... FOR UPDATE`. A transfer locks its two rows in a fixed order so
+  two opposite transfers cannot deadlock. The columns are unsigned and a
+  CHECK constraint keeps reserved at or below on hand, so the database
+  refuses a negative balance even if the code is wrong.
+- **Deadlocks are retried.** Stock writes run through
+  `Database::retryOnDeadlock()`, which repeats the transaction a few times
+  when the database picks it as a deadlock victim. Only the outermost level
+  retries.
+- **One code, one product.** A SKU cannot equal another product's barcode,
+  so a scanned code always names a single product.
+- **Money is integer cents.** Prices are parsed from text to cents without
+  going through a float.
+- **Keyset pagination.** Product, stock and movement lists page by the last
+  key seen (`sku` or `id`), not by OFFSET, so a deep page costs the same as
+  the first one.
+- **Prefix search.** The product search matches the start of the SKU or the
+  name, or the exact barcode. This keeps the query on the indexes.
+- **Typed route parameters.** `{id:int}` only matches digits and reaches the
+  controller as an integer, so a malformed id is a 404.
 - **Login throttling without personal data.** Attempts are counted per email
   and per IP address, but the table only stores an HMAC of each value.
   The attempt is recorded before the password is checked, so parallel
@@ -131,6 +170,14 @@ migrations again. Keeping one schema change per file makes this rare.
   trusted proxy list.
 - Sessions are stored in files inside the `app` container, so recreating the
   container signs everybody out.
+- The low stock views add up stock over all active products that have a
+  threshold. That is fine for a small catalogue and would need a summary
+  table for a large one.
+- A location page lists every product stored there without paging.
+- Forms have no one-time token. The submit button is disabled after the
+  first click, but resending a request by hand records the movement twice.
+- Locations are listed and offered in drop-downs without paging, which suits
+  a few hundred bins, not tens of thousands.
 - There is no user management screen. Users come from the seed script.
 - The development setup bind-mounts the project into the `app` container, so
   the container can read the whole `.env` file, not only the variables that
