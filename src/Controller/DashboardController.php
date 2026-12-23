@@ -6,13 +6,17 @@ namespace MiniWms\Controller;
 
 use MiniWms\Core\Response;
 use MiniWms\Core\View;
+use MiniWms\Dto\LocationTotals;
 use MiniWms\Service\LocationService;
 use MiniWms\Service\ProductService;
 use MiniWms\Service\StockService;
+use MiniWms\Support\Chart\ActivityChart;
+use MiniWms\Support\Chart\MeterChart;
 
 final class DashboardController
 {
-    private const LOW_STOCK_ROWS = 10;
+    private const LOW_STOCK_ROWS = 6;
+    private const RECENT_ROWS = 8;
 
     public function __construct(
         private readonly View $view,
@@ -24,12 +28,22 @@ final class DashboardController
 
     public function index(): Response
     {
+        $totals = $this->locations->totals();
+        $stocked = $this->locations->largestFirst($totals);
+        $lowStock = $this->stock->lowStock(self::LOW_STOCK_ROWS);
+
         return Response::html($this->view->render('dashboard/index', [
             'title' => 'Dashboard',
             'activeProducts' => $this->products->countActive(),
             'activeLocations' => $this->locations->countActive(),
+            'unitsOnHand' => array_sum(array_map(static fn (LocationTotals $row): int => $row->units, $totals)),
+            'activity' => ActivityChart::from($this->stock->dailyActivity()),
+            'stocked' => $stocked,
+            'stockedWidths' => MeterChart::locations($stocked),
             'lowStockCount' => $this->stock->countLowStock(),
-            'lowStock' => $this->stock->lowStock(self::LOW_STOCK_ROWS),
+            'lowStock' => $lowStock,
+            'lowStockWidths' => MeterChart::lowStock($lowStock),
+            'recent' => $this->stock->recentMovements(self::RECENT_ROWS),
         ]));
     }
 }

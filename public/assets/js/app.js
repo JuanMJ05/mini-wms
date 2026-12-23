@@ -91,4 +91,38 @@
         document.getElementById('main').focus({ preventScroll: true });
         button.closest('.alert').remove();
     });
+
+    // Elapsed time, not calendar words: "yesterday" would be wrong for something 47 hours old.
+    const relative = new Intl.RelativeTimeFormat('en', { numeric: 'always' });
+    const units = [['year', 31536000], ['month', 2592000], ['day', 86400], ['hour', 3600], ['minute', 60]];
+
+    document.querySelectorAll('time[data-relative]').forEach((time) => {
+        const seconds = (Date.parse(time.dateTime) - Date.now()) / 1000;
+        if (Number.isNaN(seconds)) {
+            return;
+        }
+
+        const unit = units.find(([, length]) => Math.abs(seconds) >= length);
+        time.title = time.textContent.trim();
+        time.textContent = unit === undefined ? 'just now' : relative.format(Math.trunc(seconds / unit[1]), unit[0]);
+    });
+
+    // "/" jumps to the search field of the page, unless the key is being typed into a field.
+    const search = document.querySelector('main input[type="search"]');
+    if (search !== null) {
+        search.setAttribute('aria-keyshortcuts', '/');
+
+        document.addEventListener('keydown', (event) => {
+            if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) {
+                return;
+            }
+            if (event.target.closest('input, select, textarea, [contenteditable]') !== null) {
+                return;
+            }
+
+            event.preventDefault();
+            search.focus();
+            search.select();
+        });
+    }
 })();

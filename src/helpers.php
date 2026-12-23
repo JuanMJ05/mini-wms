@@ -39,3 +39,15 @@ if (!function_exists('field_error')) {
             : '';
     }
 }
+
+if (!function_exists('time_tag')) {
+    /**
+     * A UTC timestamp. With $relative the script turns it into "3 hours ago" and keeps this
+     * text as the tooltip; lists that are read as a record keep the exact time.
+     */
+    function time_tag(DateTimeImmutable $time, bool $relative = true): string
+    {
+        return '<time datetime="' . e($time->format(DATE_ATOM)) . '"' . ($relative ? ' data-relative' : '') . '>'
+            . e($time->format('Y-m-d H:i')) . ' UTC</time>';
+    }
+}

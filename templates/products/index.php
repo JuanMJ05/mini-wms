@@ -48,7 +48,7 @@ declare(strict_types=1);
         <?php endif; ?>
     </section>
 <?php else : ?>
-    <div class="table-wrap" role="region" aria-label="Products" tabindex="0">
+    <div class="table-wrap table-wrap--tall" role="region" aria-label="Products" tabindex="0">
         <table class="table">
             <thead>
                 <tr>

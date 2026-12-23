@@ -13,6 +13,8 @@ use MiniWms\Dto\ProductInput;
 use MiniWms\Exception\ValidationException;
 use MiniWms\Service\ProductService;
 use MiniWms\Service\StockService;
+use MiniWms\Support\Chart\DistributionBar;
+use MiniWms\Support\Chart\StockLineChart;
 use MiniWms\Support\Money;
 
 final class ProductController
@@ -48,13 +50,16 @@ final class ProductController
     {
         $product = $this->products->get($id);
         $movements = $this->stock->movements($id, null, null, null, null)->items;
+        $levels = $this->stock->levelsForProduct($id);
 
         return $this->page('products/show', [
             'title' => $product->name,
             'product' => $product,
             'price' => Money::format($product->unitPriceCents),
-            'levels' => $this->stock->levelsForProduct($id),
-            'total' => $this->stock->totalForProduct($product),
+            'levels' => $levels,
+            'segments' => DistributionBar::segments($levels),
+            'history' => StockLineChart::from($this->stock->onHandHistory($product)),
+            'total' => $this->stock->totalForProduct($product, $levels),
             'movements' => array_slice($movements, 0, self::RECENT_MOVEMENTS),
         ]);
     }

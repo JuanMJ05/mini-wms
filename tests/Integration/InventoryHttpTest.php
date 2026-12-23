@@ -398,6 +398,74 @@ final class InventoryHttpTest extends DatabaseTestCase
         self::assertSame(200, $this->get('/inventory', ['q' => 'mug', 'low' => '1'])->status);
     }
 
+    #[Test]
+    public function rendersTheOverviewPagesWithAnEmptyDatabase(): void
+    {
+        foreach ([Role::Clerk, Role::Admin] as $role) {
+            $_SESSION = [];
+            $this->signIn($role);
+
+            $dashboard = $this->get('/');
+            self::assertSame(200, $dashboard->status);
+            self::assertStringContainsString('No movements yet.', $dashboard->body);
+            self::assertStringContainsString('No location holds stock yet.', $dashboard->body);
+            self::assertSame(200, $this->get('/locations')->status);
+        }
+
+        $productId = $this->container->get(ProductService::class)
+            ->create(new ProductInput('MUG-1', '', 'Mug', '1.00', '0'));
+        $page = $this->get('/products/' . $productId);
+        self::assertSame(200, $page->status);
+        self::assertStringContainsString('No stock at the end of any of the last 30 days.', $page->body);
+    }
+
+    #[Test]
+    public function drawsTheChartsAndTheMapWithData(): void
+    {
+        [$productId, $fromId, $toId] = $this->createProductAndLocations();
+        $stock = $this->container->get(StockService::class);
+        $stock->receive($productId, $fromId, 9, null);
+        $stock->transfer($productId, $fromId, $toId, 2, null);
+        $stock->adjust($productId, $toId, -1, 'broken', null);
+
+        foreach ([Role::Clerk, Role::Admin] as $role) {
+            $_SESSION = [];
+            $this->signIn($role);
+
+            $dashboard = $this->get('/')->body;
+            // Transfers are not activity: 9 came in and 1 went out.
+            self::assertStringContainsString('</span> In 9</span>', $dashboard);
+            self::assertStringContainsString('</span> Out 1</span>', $dashboard);
+            self::assertSame(
+                ['Active products' => '1', 'Active locations' => '2', 'Units on hand' => '8',
+                    'Low stock products' => '0'],
+                $this->statTiles($dashboard),
+            );
+            self::assertStringContainsString('chart__bar--in', $dashboard);
+            self::assertStringContainsString('<time datetime="2026-01-15T12:00:00+00:00" data-relative>', $dashboard);
+            $map = $this->get('/locations')->body;
+            self::assertStringContainsString('Aisle A', $map);
+            self::assertMatchesRegularExpression('/>A-01-01<\/span>\s*<span class="bin__units">\s*7 units\s/', $map);
+            self::assertMatchesRegularExpression('/>A-01-02<\/span>\s*<span class="bin__units">\s*1 unit\s/', $map);
+            $product = $this->get('/products/' . $productId)->body;
+            self::assertStringContainsString('distribution__bar', $product);
+            self::assertStringContainsString('data-total="on-hand">8<', $product);
+            self::assertStringContainsString('7 (88%)', $product);
+            self::assertStringContainsString('1 (12%)', $product);
+            self::assertStringContainsString('Now 8.', $product);
+            self::assertStringContainsString('chart__line', $product);
+            self::assertStringContainsString('aria-label="Breadcrumb"', $product);
+        }
+    }
+
+    /** @return array<string, string> value by label of the figures at the top of the dashboard */
+    private function statTiles(string $body): array
+    {
+        preg_match_all('/stat__label">([^<]+)<\/span>\s*<span class="stat__value">([^<]+)</', $body, $matches);
+
+        return array_combine($matches[1], $matches[2]);
+    }
+
     /** @return list<list<array<string, mixed>>> everything an admin request could change */
     private function contents(): array
     {

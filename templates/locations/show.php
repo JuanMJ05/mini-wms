@@ -9,6 +9,8 @@ declare(strict_types=1);
  * @var string $csrfToken
  */
 
+$crumbs = [['Locations', '/locations'], [$location->code, null]];
+require __DIR__ . '/../partials/breadcrumbs.php';
 ?>
 <header class="page-header">
     <div>

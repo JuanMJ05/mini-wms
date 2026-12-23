@@ -13,6 +13,7 @@ use MiniWms\Dto\LocationInput;
 use MiniWms\Exception\ValidationException;
 use MiniWms\Service\LocationService;
 use MiniWms\Service\StockService;
+use MiniWms\Support\RackLayout;
 
 final class LocationController
 {
@@ -29,6 +30,7 @@ final class LocationController
         return $this->page('locations/index', [
             'title' => 'Locations',
             'locations' => $this->locations->all(),
+            'map' => RackLayout::build($this->locations->totals()),
         ]);
     }
 

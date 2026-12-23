@@ -8,11 +8,11 @@ declare(strict_types=1);
  */
 
 ?>
-<div class="table-wrap" role="region" aria-label="Stock movements" tabindex="0">
+<div class="table-wrap table-wrap--tall" role="region" aria-label="Stock movements" tabindex="0">
     <table class="table">
         <thead>
             <tr>
-                <th scope="col">Date and time (UTC)</th>
+                <th scope="col">When</th>
                 <th scope="col">Type</th>
                 <?php if ($showProduct) : ?>
                     <th scope="col">SKU</th>
@@ -28,9 +28,7 @@ declare(strict_types=1);
             <?php foreach ($movements as $movement) : ?>
                 <tr>
                     <td class="nowrap">
-                        <time datetime="<?= e($movement->createdAt->format(DATE_ATOM)) ?>">
-                            <?= e($movement->createdAt->format('Y-m-d H:i')) ?>
-                        </time>
+                        <?= time_tag($movement->createdAt, relative: false) ?>
                     </td>
                     <td>
                         <span class="tag tag--<?= e($movement->type->value) ?>">

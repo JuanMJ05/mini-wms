@@ -7,6 +7,8 @@ declare(strict_types=1);
  * @var array<string, string> $errors
  */
 
+$crumbs = [['Inventory', '/inventory'], ['Receive stock', null]];
+require __DIR__ . '/../partials/breadcrumbs.php';
 ?>
 <header class="page-header">
     <div>

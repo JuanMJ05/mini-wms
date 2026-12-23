@@ -12,6 +12,8 @@ declare(strict_types=1);
  * @var array{previous: ?string, next: ?string} $pageLinks
  */
 
+$crumbs = [['Inventory', '/inventory'], ['Movements', null]];
+require __DIR__ . '/../partials/breadcrumbs.php';
 ?>
 <header class="page-header">
     <div>

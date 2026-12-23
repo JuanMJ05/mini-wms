@@ -10,6 +10,10 @@ declare(strict_types=1);
  */
 
 $action = $product === null ? '/products' : '/products/' . $product->id;
+$crumbs = $product === null
+    ? [['Products', '/products'], ['New product', null]]
+    : [['Products', '/products'], [$product->sku, '/products/' . $product->id], ['Edit', null]];
+require __DIR__ . '/../partials/breadcrumbs.php';
 ?>
 <header class="page-header">
     <h1><?= $product === null ? 'New product' : 'Edit product' ?></h1>

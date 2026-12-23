@@ -5,6 +5,7 @@ declare(strict_types=1);
 /**
  * @var MiniWms\Dto\User $currentUser
  * @var list<MiniWms\Dto\Location> $locations
+ * @var MiniWms\Dto\WarehouseMap $map
  */
 
 ?>
@@ -29,7 +30,10 @@ declare(strict_types=1);
         <?php endif; ?>
     </section>
 <?php else : ?>
-    <div class="table-wrap" role="region" aria-label="Locations" tabindex="0">
+    <?php require __DIR__ . '/../partials/warehouse-map.php'; ?>
+
+    <h2 class="section">All locations</h2>
+    <div class="table-wrap table-wrap--tall" role="region" aria-label="Locations" tabindex="0">
         <table class="table">
             <thead>
                 <tr>

@@ -10,6 +10,10 @@ declare(strict_types=1);
  */
 
 $action = $location === null ? '/locations' : '/locations/' . $location->id;
+$crumbs = $location === null
+    ? [['Locations', '/locations'], ['New location', null]]
+    : [['Locations', '/locations'], [$location->code, '/locations/' . $location->id], ['Edit', null]];
+require __DIR__ . '/../partials/breadcrumbs.php';
 ?>
 <header class="page-header">
     <h1><?= $location === null ? 'New location' : 'Edit location' ?></h1>

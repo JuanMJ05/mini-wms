@@ -41,7 +41,7 @@ declare(strict_types=1);
     <?php endif; ?>
 </form>
 
-<div class="table-wrap" role="region" aria-label="Stock overview" tabindex="0">
+<div class="table-wrap table-wrap--tall" role="region" aria-label="Stock overview" tabindex="0">
     <table class="table">
         <thead>
             <tr>

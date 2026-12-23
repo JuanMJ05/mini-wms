@@ -2,22 +2,31 @@
 
 declare(strict_types=1);
 
+use MiniWms\Support\Chart\MeterChart;
+
 /**
  * @var MiniWms\Dto\User $currentUser
  * @var int $activeProducts
  * @var int $activeLocations
+ * @var int $unitsOnHand
  * @var int $lowStockCount
+ * @var MiniWms\Support\Chart\ActivityChart $activity
+ * @var list<MiniWms\Dto\LocationTotals> $stocked
+ * @var list<float> $stockedWidths
  * @var list<MiniWms\Dto\ProductStock> $lowStock
+ * @var list<float> $lowStockWidths
+ * @var list<MiniWms\Dto\MovementRecord> $recent
  */
 
 ?>
 <header class="page-header">
     <div>
         <h1>Dashboard</h1>
-        <p class="page-header__description">
-            Welcome, <?= e($currentUser->name) ?>. You are signed in as
-            <strong><?= e($currentUser->role->value) ?></strong>.
-        </p>
+        <p class="page-header__description">What is in the warehouse and what has moved lately.</p>
+    </div>
+    <div class="page-header__actions">
+        <a class="button" href="/inventory/receive">Receive</a>
+        <a class="button button--secondary" href="/inventory/transfer">Transfer</a>
     </div>
 </header>
 
@@ -30,6 +39,10 @@ declare(strict_types=1);
         <span class="stat__label">Active locations</span>
         <span class="stat__value"><?= e($activeLocations) ?></span>
     </a>
+    <a class="stat" href="/inventory">
+        <span class="stat__label">Units on hand</span>
+        <span class="stat__value"><?= e($unitsOnHand) ?></span>
+    </a>
     <a class="stat<?= $lowStockCount > 0 ? ' stat--attention' : '' ?>" href="/inventory?low=1">
         <span class="stat__label">Low stock products</span>
         <span class="stat__value"><?= e($lowStockCount) ?></span>
@@ -37,63 +50,111 @@ declare(strict_types=1);
 </div>
 
 <div class="split">
-    <section>
+    <section class="card">
+        <h2>Stock activity, last 14 days</h2>
+        <?php if ($activity->isEmpty()) : ?>
+            <p class="muted">Nothing has been received or adjusted in the last 14 days.</p>
+        <?php else : ?>
+            <?php require __DIR__ . '/../partials/activity-chart.php'; ?>
+        <?php endif; ?>
+    </section>
+
+    <section class="card">
         <div class="section__header">
             <h2>Low stock</h2>
             <?php if ($lowStockCount > count($lowStock)) : ?>
                 <a href="/inventory?low=1">See all <?= e($lowStockCount) ?></a>
             <?php endif; ?>
         </div>
-
         <?php if ($lowStock === []) : ?>
-            <div class="card empty">
-                <h3>Stock levels are fine</h3>
-                <p>No product is at or below its threshold.</p>
-            </div>
+            <p class="muted">No product is at or below its threshold.</p>
         <?php else : ?>
-            <div class="table-wrap" role="region" aria-label="Low stock" tabindex="0">
-                <table class="table">
-                    <thead>
-                        <tr>
-                            <th scope="col">SKU</th>
-                            <th scope="col">Name</th>
-                            <th scope="col" class="num">Available</th>
-                            <th scope="col" class="num">Threshold</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <?php foreach ($lowStock as $row) : ?>
-                            <tr>
-                                <td>
-                                    <a class="mono" href="/products/<?= e($row->product->id) ?>">
-                                        <?= e($row->product->sku) ?></a>
-                                </td>
-                                <td class="cell-text"><?= e($row->product->name) ?></td>
-                                <td class="num"><strong><?= e($row->available()) ?></strong></td>
-                                <td class="num muted"><?= e($row->product->lowStockThreshold) ?></td>
-                            </tr>
-                        <?php endforeach; ?>
-                    </tbody>
-                </table>
-            </div>
+            <ul class="rows">
+                <?php foreach ($lowStock as $index => $row) : ?>
+                    <li class="meter-row">
+                        <a class="mono" href="/products/<?= e($row->product->id) ?>"><?= e($row->product->sku) ?></a>
+                        <span class="meter-row__value">
+                            <strong><?= e($row->available()) ?></strong> of <?= e($row->product->lowStockThreshold) ?>
+                        </span>
+                        <svg class="meter-row__bar" viewBox="0 0 <?= e(MeterChart::WIDTH) ?> 8" preserveAspectRatio="none"
+                            aria-hidden="true" focusable="false">
+                            <rect class="meter-row__track" width="<?= e(MeterChart::WIDTH) ?>" height="8"/>
+                            <rect class="meter-row__fill" width="<?= e($lowStockWidths[$index]) ?>" height="8"/>
+                        </svg>
+                        <span class="meter-row__note"><?= e($row->product->name) ?></span>
+                    </li>
+                <?php endforeach; ?>
+            </ul>
+            <p class="field__help">Available units against the low stock threshold.</p>
+        <?php endif; ?>
+    </section>
+</div>
+
+<div class="split split--even section">
+    <section class="card">
+        <h2>Stock by location</h2>
+        <?php if ($stocked === []) : ?>
+            <p class="muted">No location holds stock yet.</p>
+        <?php else : ?>
+            <ul class="rows rows--scroll" tabindex="0" aria-label="Units on hand per location">
+                <?php foreach ($stocked as $index => $row) : ?>
+                    <li class="meter-row meter-row--inline">
+                        <a class="mono" href="/locations/<?= e($row->location->id) ?>">
+                            <?= e($row->location->code) ?></a>
+                        <svg class="meter-row__bar" viewBox="0 0 <?= e(MeterChart::WIDTH) ?> 8" preserveAspectRatio="none"
+                            aria-hidden="true" focusable="false">
+                            <rect class="meter-row__fill" width="<?= e($stockedWidths[$index]) ?>" height="8"/>
+                        </svg>
+                        <span class="meter-row__value"><?= e($row->units) ?></span>
+                    </li>
+                <?php endforeach; ?>
+            </ul>
         <?php endif; ?>
     </section>
 
     <section class="card">
-        <h2>Your account</h2>
-        <dl class="details">
-            <div>
-                <dt>Name</dt>
-                <dd><?= e($currentUser->name) ?></dd>
-            </div>
-            <div>
-                <dt>Email</dt>
-                <dd><?= e($currentUser->email) ?></dd>
-            </div>
-            <div>
-                <dt>Role</dt>
-                <dd><?= e($currentUser->role->value) ?></dd>
-            </div>
-        </dl>
+        <div class="section__header">
+            <h2>Recent movements</h2>
+            <a href="/inventory/movements">Full history</a>
+        </div>
+        <?php if ($recent === []) : ?>
+            <p class="muted">No movements yet. Receive stock to start the history.</p>
+        <?php else : ?>
+            <ul class="rows">
+                <?php foreach ($recent as $movement) : ?>
+                    <?php $delta = $movement->onHandDelta !== 0 ? $movement->onHandDelta : $movement->reservedDelta; ?>
+                    <li class="activity">
+                        <span class="tag tag--<?= e($movement->type->value) ?>">
+                            <?= e(ucfirst($movement->type->value)) ?></span>
+                        <span class="activity__what">
+                            <a class="mono" href="/products/<?= e($movement->productId) ?>"
+                                title="<?= e($movement->productName) ?>"><?= e($movement->sku) ?></a>
+                            <span class="muted">at <?= e($movement->locationCode) ?></span>
+                        </span>
+                        <span class="delta delta--<?= $delta > 0 ? 'up' : ($delta < 0 ? 'down' : 'none') ?>">
+                            <?= e($delta > 0 ? '+' . $delta : $delta) ?></span>
+                        <span class="activity__when"><?= time_tag($movement->createdAt) ?></span>
+                    </li>
+                <?php endforeach; ?>
+            </ul>
+        <?php endif; ?>
     </section>
 </div>
+
+<section class="account-line section" aria-labelledby="account-title">
+    <h2 id="account-title">Your account</h2>
+    <dl>
+        <div>
+            <dt>Name</dt>
+            <dd><?= e($currentUser->name) ?></dd>
+        </div>
+        <div>
+            <dt>Email</dt>
+            <dd><?= e($currentUser->email) ?></dd>
+        </div>
+        <div>
+            <dt>Role</dt>
+            <dd><?= e($currentUser->role->value) ?></dd>
+        </div>
+    </dl>
+</section>

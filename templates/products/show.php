@@ -10,9 +10,13 @@ declare(strict_types=1);
  * @var MiniWms\Dto\ProductStock $total
  * @var list<MiniWms\Dto\MovementRecord> $movements
  * @var string $csrfToken
+ * @var list<MiniWms\Support\Chart\Segment> $segments
+ * @var MiniWms\Support\Chart\StockLineChart $history
  */
 
 $sku = http_build_query(['sku' => $product->sku]);
+$crumbs = [['Products', '/products'], [$product->sku, null]];
+require __DIR__ . '/../partials/breadcrumbs.php';
 ?>
 <header class="page-header">
     <div>
@@ -38,6 +42,9 @@ $sku = http_build_query(['sku' => $product->sku]);
 <div class="split">
     <section>
         <h2>Stock by location</h2>
+        <?php if ($segments !== []) : ?>
+            <?php require __DIR__ . '/../partials/distribution.php'; ?>
+        <?php endif; ?>
         <div class="table-wrap" role="region" aria-label="Stock by location" tabindex="0">
             <table class="table">
                 <thead>
@@ -76,6 +83,13 @@ $sku = http_build_query(['sku' => $product->sku]);
                 </tfoot>
             </table>
         </div>
+
+        <h2 class="section">On hand, last 30 days</h2>
+        <?php if ($history->isEmpty()) : ?>
+            <p class="muted">No stock at the end of any of the last 30 days.</p>
+        <?php else : ?>
+            <?php require __DIR__ . '/../partials/history-chart.php'; ?>
+        <?php endif; ?>
     </section>
 
     <section class="card">
