@@ -189,6 +189,13 @@ final class DatabaseTest extends DatabaseTestCase
         self::assertSame('after', $locked['throttle_key'] ?? null);
     }
 
+    public function testARowLockIsNotWaitedForLong(): void
+    {
+        $row = Database::fromConfig($this->config)->fetchOne('SELECT @@innodb_lock_wait_timeout AS seconds');
+
+        self::assertSame(Database::LOCK_WAIT_SECONDS, (int) ($row['seconds'] ?? 0));
+    }
+
     public function testExecuteCountsMatchedRowsOnUpdate(): void
     {
         $this->insertAttempt('a');

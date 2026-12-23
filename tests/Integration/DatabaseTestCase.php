@@ -71,7 +71,10 @@ abstract class DatabaseTestCase extends TestCase
         try {
             return $fn();
         } finally {
-            $this->db->execute('SET SESSION innodb_lock_wait_timeout = DEFAULT, SESSION lock_wait_timeout = DEFAULT');
+            $this->db->execute(
+                'SET SESSION innodb_lock_wait_timeout = ' . Database::LOCK_WAIT_SECONDS
+                . ', SESSION lock_wait_timeout = DEFAULT'
+            );
         }
     }
 

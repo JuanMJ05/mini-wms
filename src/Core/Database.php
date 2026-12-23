@@ -13,6 +13,9 @@ use Throwable;
 
 final class Database
 {
+    /** Seconds a statement waits for a row lock before it gives up. MariaDB's default is 50. */
+    public const LOCK_WAIT_SECONDS = 5;
+
     private const ERROR_LOCK_WAIT_TIMEOUT = 1205;
     private const ERROR_DEADLOCK = 1213;
 
@@ -68,6 +71,7 @@ final class Database
             // Under REPEATABLE READ, MariaDB 11.8 snapshot isolation fails a SELECT ... FOR UPDATE with
             // error 1020 if the row changed since the transaction first read it. Here it reads the new row.
             $mysqli->query('SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED');
+            $mysqli->query('SET SESSION innodb_lock_wait_timeout = ' . self::LOCK_WAIT_SECONDS);
             $this->mysqli = $mysqli;
         }
 
@@ -178,7 +182,7 @@ final class Database
             try {
                 return $fn();
             } catch (mysqli_sql_exception $e) {
-                if ($this->inTransaction() || $attempt >= $attempts || !$this->isLockFailure($e)) {
+                if ($this->inTransaction() || $attempt >= $attempts || !self::isLockFailure($e)) {
                     throw $e;
                 }
                 $attempt++;
@@ -191,7 +195,8 @@ final class Database
         return $this->transactionDepth > 0;
     }
 
-    private function isLockFailure(mysqli_sql_exception $e): bool
+    /** A deadlock or a lock wait that ran out: the statement can work on another try. */
+    public static function isLockFailure(mysqli_sql_exception $e): bool
     {
         return in_array($e->getCode(), [self::ERROR_DEADLOCK, self::ERROR_LOCK_WAIT_TIMEOUT], true);
     }
@@ -243,7 +248,7 @@ final class Database
         } catch (mysqli_sql_exception $e) {
             // A deadlock (and, depending on server settings, a lock timeout) ends the transaction
             // on the server, so anything run afterwards would be committed on its own.
-            if ($this->isLockFailure($e) && $this->transactionDepth > 0) {
+            if (self::isLockFailure($e) && $this->transactionDepth > 0) {
                 $this->rollbackOnly = true;
                 $this->transactionLost = true;
             }
