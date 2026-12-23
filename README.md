@@ -79,7 +79,8 @@ Core\Router  ->  Controller thin: parse input, call a service, return a Response
 ```
 
 `config/container.php` wires the dependencies by hand and `config/routes.php`
-lists every route with its access level (public, authenticated, admin).
+lists every route with its access level (public, authenticated, admin,
+webhook).
 
 ## Setup
 
@@ -95,15 +96,15 @@ The first start installs the Composer dependencies and applies the database
 migrations. The app is then at <http://localhost:8080>.
 
 The seed script creates two demo users, `admin@example.com` and
-`clerk@example.com`, plus a small demo warehouse: 13 locations, 12 products,
-about three weeks of receipts, transfers and adjustments, 8 customers, 14
-orders in several states and two signed Shopify deliveries, one of which fails
-on purpose. The history is
-replayed through the same services the application uses, with a clock that
-the script moves forward. The quantities and the order of the operations are
-fixed; the dates are counted back from the day the script runs. Their passwords are the `SEED_ADMIN_PASSWORD` and
-`SEED_CLERK_PASSWORD` values in your `.env`. The values in `.env.example` are
-demo values for local use only.
+`clerk@example.com`. Their passwords are the `SEED_ADMIN_PASSWORD` and
+`SEED_CLERK_PASSWORD` values in your `.env`; the values in `.env.example` are
+demo values for local use only. The script also creates a small demo
+warehouse: 13 locations, 12 products, about three weeks of receipts, transfers
+and adjustments, 8 customers, 14 orders in several states and two signed
+Shopify deliveries, one of which fails on purpose. The history is replayed
+through the same services the application uses, with a clock that the script
+moves forward. The quantities and the order of the operations are fixed; the
+dates are counted back from the day the script runs.
 
 ## Sending a signed test webhook
 
@@ -190,9 +191,9 @@ migrations again. Keeping one schema change per file makes this rare.
   lets the seed script build a believable one.
 - **Money is integer cents.** Prices are parsed from text to cents without
   going through a float.
-- **Keyset pagination.** Product, stock and movement lists page by the last
-  key seen (`sku` or `id`), not by OFFSET, so a deep page costs the same as
-  the first one.
+- **Keyset pagination.** The product, stock, movement, customer, order and
+  webhook event lists page from the last row seen (by `sku`, `id`, or name and
+  `id`), not by OFFSET, so a deep page costs the same as the first one.
 - **Prefix search.** The product search matches the start of the SKU or the
   name, or the exact barcode. This keeps the query on the indexes.
 - **Typed route parameters.** `{id:int}` only matches digits and reaches the
@@ -202,11 +203,12 @@ migrations again. Keeping one schema change per file makes this rare.
   The attempt is recorded before the password is checked, so parallel
   requests cannot get past the limit.
 - **CSRF on every POST.** The check lives in `Core\App`, not in the
-  controllers, so a new form cannot forget it.
+  controllers, so a new form cannot forget it. The one exception is the
+  webhook route: Shopify has no session to take a token from, and the request
+  is authenticated by its signature.
 - **Errors.** Users get a generic error page. The log gets the exception
   class, the source location and a short trace. For database errors only the
   error code is logged, because driver messages can quote row values.
-
 - **Reservation is all or nothing.** Every line of an order is reserved in
   one transaction or none is. The stock rows of all its products are locked in
   one global order, so two orders that share products cannot deadlock each
@@ -246,7 +248,16 @@ migrations again. Keeping one schema change per file makes this rare.
 - There is no user management screen. Users come from the seed script.
 - Orders cannot be cancelled.
 - Discounts, shipping costs, tax and currency of Shopify orders are ignored.
-- A Shopify order with a free line item fails to import.
+- A Shopify order fails to import if it has a free line item, a line without a
+  SKU (a custom item or a tip), a SKU longer than 64 characters, the same SKU
+  on two lines at different prices, or more than 100 lines. The event shows
+  the reason.
+- An order can have at most 100 lines.
+- Reservation is all or nothing, so a smaller, newer order can overtake a
+  large one that is on hold.
+- Orders on hold are all retried within one request. With many thousands of
+  them it could run past the PHP time limit; the orders reserved by then stay
+  reserved.
 - The stored webhook payload contains personal data, and no job deletes it
   after a while.
 - The development setup bind-mounts the project into the `app` container, so

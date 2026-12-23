@@ -14,7 +14,7 @@ Something the warehouse stores and sells. A product has a SKU (unique, chosen
 by the business), an optional barcode (unique), a name, a unit price and a low
 stock threshold. Prices are stored as integer cents.
 
-A product with stock history is never deleted. It is archived: it stays
+A product with orders or stock history is never deleted. It is archived: it stays
 visible in the history and cannot receive stock. Stock it already has can
 still be moved, and it can still be corrected by adjustment, up or down.
 
@@ -83,7 +83,8 @@ from Shopify (webhook). Every order has a number such as `SO-000012`.
 
 One product on an order, with a quantity and the unit price agreed for it. The
 SKU and name are copied onto the line when the order is created. An order has
-one line per product.
+one line per product. At most 100 lines can be entered on one order. A product
+is named by its SKU or barcode, compared without case or accents.
 
 ### Reservation
 
@@ -99,7 +100,8 @@ an order line will be picked.
 
 One delivery received from Shopify, stored before it is processed. It is
 `received` (not processed yet), `processed` (with its order) or `failed` (with
-a short reason, and it can be retried). Its payload holds personal data and is
+a short reason, and it can be retried). If Shopify sends the same delivery
+again while it is still `received`, it is processed then. Its payload holds personal data and is
 never shown or logged.
 
 ### Shipment
@@ -144,6 +146,7 @@ Rules:
 - A new order is reserved at once. It stays `new` only if that step could not
   run, for example after a webhook; it can then be reserved by hand.
 - Orders on hold are retried oldest first, after goods are received or on
-  request. One that is still short stays on hold.
+  request. Every one gets a try. One that is still short stays on hold, so a
+  smaller, newer order can be reserved before it.
 - Shipping is not on the screens yet. The demo data marks some orders shipped.
 - `shipped` is the final state. A shipped order counts as a sale.
